@@ -23,18 +23,20 @@ Ctrl+C/EOF, `10` em `update --check` quando há versão nova.
 
 ## Conta
 
-### `login [--arquivo cookies.txt] [--regiao com.br] [--status]`
+### `login [--oauth|--cookie|--arquivo cookies.txt] [--regiao com.br] [--status]`
 
-Login guiado passo a passo: região da conta, onde pegar o cookie no
-computador (F12 → Rede → `cookie:`), colagem oculta, validação do
-formato e gravação restrita (0600) neste aparelho. Com login já
-guardado, mostra o estado e pergunta manter/trocar. `--arquivo` importa
-um `cookies.txt` (Netscape) exportado do navegador, só domínios
+Login principal OAuth de aparelho, guiado: região da conta, URL de
+login para abrir no navegador, colagem oculta da URL final
+(maplanding), troca do código por tokens com registro do aparelho e
+renovação sozinha; gravação restrita (0600) neste aparelho. Com login
+já guardado, mostra o estado e pergunta manter/trocar. Alternativas:
+`--cookie` cola o cookie do navegador (F12 → Rede → `cookie:`) e
+`--arquivo` importa um `cookies.txt` (Netscape), só domínios
 `amazon.*`, recusando vencido. Detalhes: [LOGIN.md](LOGIN.md).
 
 ### `auth` (aliases `user`, `account`, `me`, `info`) `[--json]`
 
-Estado do login guardado, sem nunca expor o valor do cookie. Sai `1`
+Estado do login guardado (método, conta, região), sem nunca expor segredo. Sai `1`
 se não houver sessão.
 
 ### `logout [-y]`

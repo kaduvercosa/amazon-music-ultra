@@ -76,6 +76,7 @@ def test_login_guiado_mostra_passo_a_passo_e_guarda(pasta_config, capsys):
     respostas = iter(["com.br"])
     guardou, regiao = login_mod.executar_login(
         pasta_config,
+        metodo="cookie",
         perguntar=lambda prompt: next(respostas),
         oculto=lambda prompt: COOKIE,
     )
@@ -91,6 +92,7 @@ def test_login_guiado_sem_sessao_pede_confirmacao(pasta_config, capsys):
     with pytest.raises(AuthError, match="não guardado"):
         login_mod.executar_login(
             pasta_config,
+            metodo="cookie",
             perguntar=lambda prompt: next(respostas),
             oculto=lambda prompt: "foo=bar; baz=qux",
         )
@@ -120,7 +122,8 @@ def test_docs_de_login_existem_e_explicam():
     comandos = open(os.path.join(raiz, "docs", "COMANDOS.md"), encoding="utf-8").read()
     for texto in (login_md, readme):
         assert "amdl login" in texto
-        assert "F12" in texto
+        assert "OAuth" in texto
+    assert "F12" in login_md and "maplanding" in login_md
     assert "cookies.txt" in login_md and "iPhone" in login_md
     assert "login" in comandos and "auth" in comandos
 

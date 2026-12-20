@@ -125,7 +125,7 @@ def executar(
             if regiao:
                 settings.region = regiao
         else:
-            login = perguntar("Login (cookie ou vazio para pular)", "")
+            login = perguntar("Login (cookie ou vazio para pular; OAuth no interativo)", "")
             if login:
                 from amazon_dl.api import auth
 

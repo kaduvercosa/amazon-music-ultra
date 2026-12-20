@@ -13,8 +13,9 @@ mesmos comandos/modos, config, assistente, terminal (accent só em
 comando/rótulo antes de ':'), pool com backpressure, qualidade real em
 tudo e regra de nunca apagar valor existente com vazio.
 
-Divergências só de plataforma: login por cookie da própria conta (sem
-fluxo público de autorização), catálogo por ASIN e stream HD/Ultra HD
+Divergências só de plataforma: login OAuth de aparelho pelo navegador
+(fluxo interno do app mobile, sem fluxo público para terceiros;
+cookie como alternativa), catálogo por ASIN e stream HD/Ultra HD
 protegido por Widevine (extra opcional `[widevine]`, núcleo Python puro
 para o a-Shell).
 
@@ -30,11 +31,13 @@ para o a-Shell).
 - Repositório `kaduvercosa/amazon-music-ultra` na branch `master`
   (padrão), workflows colados por Eduardo e rodando. Pending publisher
   do PyPI continua manual dele, como nos irmãos; nada publicado ainda.
-- Login guiado (2026-12-20): `amdl login` explica onde pegar o cookie
-  (F12 > Rede > cookie:), aceita colagem oculta ou `--arquivo
-  cookies.txt`, valida formato/sessão/vencimento offline e guarda
-  0600; `docs/LOGIN.md` é a referência. Validação no servidor segue
-  pendente de endpoint verificado — dito na tela, nunca fingida.
+- Login guiado (2026-12-20): principal é OAuth de aparelho igual aos
+  projetos de referência (`amazon_dl/api/oauth.py`: PKCE S256, URL
+  /ap/signin, colagem oculta da URL final maplanding, registro em
+  /auth/register, renovação em /auth/token; tokens+cookies do site
+  guardados 0600). Cookie é alternativa (`--cookie`/`--arquivo`),
+  oferecida se o OAuth recusar. NÃO verificado na conta real ainda —
+  dito na tela, nunca fingido. `docs/LOGIN.md` é a referência.
 - Paridade de superfície: home/doctor/assistente em painéis do
   ultra-core, config na tabela comum do núcleo + extras, aliases,
   fila local, import/export-playlist, update, config
@@ -64,3 +67,4 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
   login oculto) e segunda rodada com 7 apontamentos do código de correção,
   com regressões em `tests/unit/test_review_pr1.py`.
 - 2026-12-20: paridade/login guiado/docs (queixa: básico demais, sem login nem documentação).
+- 2026-12-20: login OAuth de aparelho como principal (queixa: cookie manual sem saber como pegar; referência amzdl).

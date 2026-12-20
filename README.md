@@ -7,8 +7,8 @@ Downloader de terminal para o Amazon Music (HD/Ultra HD), irmão do
 por domínios, mesmos comandos/modos, mesmo assistente, mesmo terminal
 (painéis com `accent_color`, árvore de downloads paralelos, resumo
 explicado) e mesma complexidade. Só diverge o que a plataforma impõe:
-login pela sessão da própria conta, catálogo por ASIN e stream protegido
-por Widevine.
+login OAuth de aparelho pelo navegador, catálogo por ASIN e stream
+protegido por Widevine.
 
 > **Estado honesto:** a parte local está completa e validada offline
 > (assistente, login guiado, config, biblioteca, tags/letras retroativas,
@@ -41,7 +41,7 @@ o download protegido falha, com erro nomeando o que falta.
 ## Início rápido
 
 ```bash
-amdl login        # entrar com a sessão da sua conta (passo a passo guiado)
+amdl login        # entrar pelo navegador (OAuth, passo a passo guiado)
 amdl dl https://music.amazon.com.br/albums/B077FLX9ZQ
 amdl doctor       # diagnóstico (login, Widevine, ultra-core, pasta)
 ```
@@ -52,13 +52,13 @@ exemplo, preferências e resumo. Para refazer: `amdl config reset`.
 
 ## Login
 
-O Amazon Music não tem login público para terceiros, então o programa
-usa a sessão da sua própria conta no navegador — nunca sua senha.
-`amdl login` guia tudo na tela: região da conta, onde pegar o cookie no
-computador (F12 → Rede → `cookie:`), colagem oculta, validação do
-formato e gravação restrita neste aparelho. Também aceita
-`amdl login --arquivo cookies.txt` exportado do navegador. No
-iPhone/iPad, pegue o cookie num computador e cole no a-Shell.
+`amdl login` é OAuth de aparelho, igual aos projetos de referência: o
+programa mostra a URL de login, você entra no navegador (senha e 2FA
+só lá, nunca no programa), cai numa página em branco e cola a URL
+completa dela. O programa troca o código por tokens, registra o
+aparelho e renova sozinho. No iPhone/iPad funciona no Safari mesmo,
+sem computador. Alternativas documentadas: `amdl login --cookie`
+(colar o cookie do navegador) e `amdl login --arquivo cookies.txt`.
 
 Passo a passo completo, com erros comuns e segurança:
 [docs/LOGIN.md](docs/LOGIN.md). Conferir/trocar/sair: `amdl auth`,

@@ -1,19 +1,17 @@
 """Login guiado passo a passo, igual no comando e no assistente.
 
-O Amazon Music não tem fluxo público de autorização para terceiros,
-então o login usa a sessão da própria conta no navegador. O erro da
-primeira versão foi só pedir "cole o cookie" sem dizer o que é, onde
-pega nem o que fazer no iPhone. Aqui cada caminho é explicado antes de
-pedir qualquer coisa:
+Principal: OAuth de aparelho, igual aos projetos de referência — o
+programa mostra a URL de login, o usuário entra no navegador (senha e
+2FA só lá), cai numa página em branco e cola a URL completa; o
+programa troca o código por tokens, registra o aparelho e renova
+sozinho. Alternativas documentadas: colar o cabeçalho Cookie
+(``--cookie``) ou arquivo cookies.txt (``--arquivo``). Pular só no
+assistente.
 
-1. colar o cabeçalho Cookie (computador: DevTools do navegador);
-2. arquivo cookies.txt exportado do navegador;
-3. pular (só no assistente).
-
-A colagem é oculta (getpass), o formato é validado com erro nomeando o
-problema, material sem cookie de sessão pede confirmação, e nada é
-gravado se a validação falhar. Validação no servidor continua pendente
-de endpoint verificado — dito na tela, sem fingir.
+A colagem é oculta (getpass), cada formato é validado com erro
+nomeando o problema e nada é gravado se a troca falhar. O fluxo OAuth
+ainda não foi verificado na conta real — dito na tela, sem fingir, e
+com a alternativa do cookie oferecida se a Amazon recusar.
 """
 
 from __future__ import annotations
@@ -21,7 +19,7 @@ from __future__ import annotations
 import getpass
 from collections.abc import Callable
 
-from amazon_dl.api import auth
+from amazon_dl.api import auth, oauth
 from amazon_dl.nucleo.exceptions import AuthError
 from amazon_dl.ui.apresentacao import apresentacao
 
@@ -47,6 +45,24 @@ def instrucoes_cookie(regiao: str = "com.br") -> list[str]:
         "intermediária em seguida (não deixe a sessão em nota sincronizada),",
         "ou exporte um cookies.txt e use: amdl login --arquivo cookies.txt",
         "Nunca cole sua senha: o programa não pede e não usa senha.",
+    ]
+
+
+def instrucoes_oauth(url: str = "") -> list[str]:
+    # A URL vai fora do painel, sem quebra nem borda: copiar do
+    # terminal precisa devolver a URL inteira, caractere a caractere.
+    return [
+        "1. Abra a URL abaixo no navegador (no iPhone, o Safari mesmo).",
+        "2. Faça login na sua conta Amazon (senha e código de",
+        "   verificação ficam só no navegador; o programa nunca vê).",
+        "3. Depois de entrar, o navegador cai numa página em branco",
+        "   ou de erro (maplanding). Isso é normal.",
+        "4. Copie a URL completa da barra de endereço dessa página",
+        "   e cole aqui. A colagem fica oculta.",
+        "",
+        "O programa troca o código da URL por tokens, registra este",
+        "aparelho na sua conta e renova o acesso sozinho. Se a Amazon",
+        "recusar, ele oferece a alternativa: amdl login --cookie",
     ]
 
 
@@ -84,6 +100,66 @@ def _confirmar_sem_sessao(sessao: auth.Sessao, perguntar: Perguntar) -> bool:
     return resposta in ("s", "sim", "y", "yes")
 
 
+def _fluxo_cookie(
+    regiao: str,
+    accent: str,
+    permitir_pular: bool,
+    perguntar: Perguntar,
+    oculto: Oculto,
+) -> auth.Sessao | None:
+    _painel_instrucoes(accent, regiao)
+    while True:
+        bruto = oculto("Cole o cookie aqui (oculto) e aperte Enter:\n- ").strip()
+        if not bruto and permitir_pular:
+            print("Login pulado. Depois é só rodar: amdl login")
+            return None
+        try:
+            sessao = auth.normalizar_cookie(bruto)
+            break
+        except AuthError as exc:
+            print(f"[!] {exc}")
+            resposta = perguntar("Tentar colar de novo? [S/n]:\n- ").strip().lower()
+            if resposta in ("n", "nao", "não", "no"):
+                raise
+    sessao.regiao = regiao
+    return sessao
+
+
+def _fluxo_oauth(
+    regiao: str,
+    accent: str,
+    permitir_pular: bool,
+    perguntar: Perguntar,
+    oculto: Oculto,
+    transporte: oauth.Transporte | None,
+) -> auth.Sessao | None:
+    fluxo = oauth.iniciar(regiao)
+    ap = apresentacao(accent)
+    print(
+        "\n".join(
+            ap.painel(
+                "Login Amazon Music — entrar pelo navegador (OAuth)",
+                linhas=instrucoes_oauth(),
+            )
+        )
+    )
+    print(f"\n{fluxo.url}\n")
+    while True:
+        bruto = oculto("Cole a URL final aqui (oculto) e aperte Enter:\n- ").strip()
+        if not bruto and permitir_pular:
+            print("Login pulado. Depois é só rodar: amdl login")
+            return None
+        try:
+            codigo = oauth.extrair_codigo(bruto)
+            break
+        except AuthError as exc:
+            print(f"[!] {exc}")
+            resposta = perguntar("Tentar colar de novo? [S/n]:\n- ").strip().lower()
+            if resposta in ("n", "nao", "não", "no"):
+                raise
+    return oauth.registrar(fluxo, codigo, transporte=transporte)
+
+
 def executar_login(
     pasta: str | None = None,
     *,
@@ -91,24 +167,33 @@ def executar_login(
     regiao_atual: str = "",
     arquivo: str = "",
     regiao_forcada: str = "",
+    metodo: str = "oauth",
     permitir_pular: bool = False,
     perguntar: Perguntar | None = None,
     oculto: Oculto | None = None,
+    transporte: oauth.Transporte | None = None,
 ) -> tuple[bool, str]:
-    """Fluxo completo. Devolve (guardou, região). Ctrl+C/EOF propagam."""
+    """Fluxo completo. Devolve (guardou, região). Ctrl+C/EOF propagam.
+
+    ``metodo="oauth"`` é o principal; ``"cookie"`` e ``arquivo`` são as
+    alternativas documentadas. Se o OAuth for recusado, oferece o
+    cookie na hora em vez de deixar o usuário sem caminho.
+    """
     perguntar = perguntar or input
     oculto = oculto or getpass.getpass
     estado = auth.estado_login(pasta)
     if estado.get("logado") and not arquivo:
         ap = apresentacao(accent)
+        metodo_atual = str(estado.get("metodo") or "cookie")
         print(
             "\n".join(
                 ap.painel(
                     "Login já guardado",
                     pares=[
-                        ("Sessão", f"{estado.get('cookies')} cookies neste aparelho"),
+                        ("Método", "OAuth (renova sozinho)" if metodo_atual == "oauth" else "cookie"),
+                        ("Conta", str(estado.get("cliente_nome") or "não registrada")),
                         ("Região", str(estado.get("regiao") or regiao_atual or "não registrada")),
-                        ("Origem", str(estado.get("origem") or "colado")),
+                        ("Origem", str(estado.get("origem") or metodo_atual)),
                     ],
                     linhas=["Enter mantém o login atual; 'trocar' entra com outra sessão."],
                 )
@@ -118,6 +203,7 @@ def executar_login(
         if resposta not in ("trocar", "t", "novo", "nova"):
             return False, str(estado.get("regiao") or regiao_atual)
     regiao = regiao_atual
+    sessao: auth.Sessao | None
     if arquivo:
         sessao = auth.ler_cookies_txt(arquivo, regiao_forcada=regiao_forcada)
         regiao = sessao.regiao or regiao
@@ -126,41 +212,52 @@ def executar_login(
             sessao.regiao = regiao
     else:
         regiao = escolher_regiao(perguntar, regiao_atual, accent)
-        _painel_instrucoes(accent, regiao)
-        while True:
-            bruto = oculto("Cole o cookie aqui (oculto) e aperte Enter:\n- ").strip()
-            if not bruto and permitir_pular:
-                print("Login pulado. Depois é só rodar: amdl login")
-                return False, regiao
+        if metodo == "cookie":
+            sessao = _fluxo_cookie(regiao, accent, permitir_pular, perguntar, oculto)
+        else:
             try:
-                sessao = auth.normalizar_cookie(bruto)
-                break
+                sessao = _fluxo_oauth(
+                    regiao, accent, permitir_pular, perguntar, oculto, transporte
+                )
             except AuthError as exc:
                 print(f"[!] {exc}")
-                resposta = perguntar("Tentar colar de novo? [S/n]:\n- ").strip().lower()
-                if resposta in ("n", "nao", "não", "no"):
+                resposta = perguntar(
+                    "Tentar a alternativa por cookie agora? [s/N]:\n- "
+                ).strip().lower()
+                if resposta not in ("s", "sim", "y", "yes"):
                     raise
-        sessao.regiao = regiao
-    if not _confirmar_sem_sessao(sessao, perguntar):
+                sessao = _fluxo_cookie(regiao, accent, permitir_pular, perguntar, oculto)
+        if sessao is None:
+            return False, regiao
+    if sessao.metodo == "cookie" and not _confirmar_sem_sessao(sessao, perguntar):
         raise AuthError("login não guardado: material sem cookie de sessão reconhecido")
     destino = auth.salvar_sessao(sessao, pasta)
     ap = apresentacao(accent)
-    print(
-        "\n".join(
-            ap.painel(
-                "Login guardado",
-                pares=[
-                    ("Região", f"{regiao} (music.amazon.{regiao})"),
-                    ("Cookies", f"{len(sessao.nomes)} guardados, valor nunca exibido"),
-                    ("Arquivo", destino),
-                ],
-                linhas=[
-                    "Formato validado localmente. A conferência da sessão no",
-                    "servidor depende de endpoint ainda não verificado na conta",
-                    "real; se a sessão vencer, rode amdl login de novo.",
-                    "Próximo passo: amdl doctor",
-                ],
-            )
-        )
-    )
+    if sessao.metodo == "oauth":
+        pares = [
+            ("Método", "OAuth de aparelho (renova sozinho)"),
+            ("Conta", sessao.cliente_nome or "não informada pela Amazon"),
+            ("Região", f"{regiao} (music.amazon.{regiao})"),
+            ("Arquivo", destino),
+        ]
+        linhas = [
+            "Tokens guardados neste aparelho, valor nunca exibido.",
+            "Catálogo/manifesto ainda dependem de validação na conta",
+            "real; se algo recusar, a alternativa é: amdl login --cookie",
+            "Próximo passo: amdl doctor",
+        ]
+    else:
+        pares = [
+            ("Método", "cookie da sessão do navegador"),
+            ("Região", f"{regiao} (music.amazon.{regiao})"),
+            ("Cookies", f"{len(sessao.nomes)} guardados, valor nunca exibido"),
+            ("Arquivo", destino),
+        ]
+        linhas = [
+            "Formato validado localmente. A conferência da sessão no",
+            "servidor depende de endpoint ainda não verificado na conta",
+            "real; se a sessão vencer, rode amdl login de novo.",
+            "Próximo passo: amdl doctor",
+        ]
+    print("\n".join(ap.painel("Login guardado", pares=pares, linhas=linhas)))
     return True, regiao

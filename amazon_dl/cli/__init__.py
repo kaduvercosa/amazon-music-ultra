@@ -1,7 +1,7 @@
 """CLI do amazon-music-ultra: mesmos comandos/modos dos irmãos.
 
 Superfície igual à do tidal/qobuz; só diverge o que a plataforma impõe
-(login por sessão do navegador, ASIN, Widevine). Comando que depende de
+(login OAuth de aparelho, ASIN, Widevine). Comando que depende de
 endpoint não verificado degrada com erro claro e código 1, sem traceback
 e sem simular sucesso; modo local executa de verdade. Ctrl+C/EOF limpos
 com saída 130, erro de uso com saída 2 em pt-BR. Primeira execução
@@ -243,19 +243,24 @@ def _parser() -> argparse.ArgumentParser:
 
     login = sub.add_parser(
         "login",
-        help="entrar com a sessão da sua conta (passo a passo guiado)",
+        help="entrar pelo navegador (OAuth, passo a passo guiado)",
         epilog=(
-            "Como funciona: o Amazon Music não tem login público para "
-            "terceiros, então o programa usa a sessão da sua própria conta "
-            "no navegador (nunca a senha). Rode `amdl login` e siga a tela: "
-            "ela mostra onde pegar o cookie no computador (F12 > Rede > "
-            "cookie:), aceita colagem oculta ou --arquivo cookies.txt "
-            "exportado do navegador. No iPhone/iPad, pegue o cookie num "
-            "computador e passe o texto para cá. Detalhes: docs/LOGIN.md"
+            "Como funciona (OAuth): rode `amdl login` e siga a tela. O programa "
+            "mostra a URL de login da Amazon; você entra no navegador "
+            "(senha e 2FA só lá, nunca no programa), cai numa página em "
+            "branco (maplanding) e cola a URL completa dela aqui. O "
+            "programa troca o código por tokens, registra o aparelho e "
+            "renova sozinho. Alternativas: --cookie (colar o cookie do "
+            "navegador, F12 > Rede > cookie:) ou --arquivo cookies.txt. "
+            "Detalhes: docs/LOGIN.md"
         ),
     )
+    login.add_argument("--cookie", action="store_true",
+                       help="alternativa: colar o cookie da sessão do navegador")
+    login.add_argument("--oauth", action="store_true",
+                       help="login principal pelo navegador (padrão)")
     login.add_argument("--arquivo", default="", metavar="COOKIES.TXT",
-                       help="importar cookies.txt exportado do navegador")
+                       help="alternativa: importar cookies.txt exportado do navegador")
     login.add_argument("--regiao", default="", help="região da conta (com.br, com, co.uk...)")
     login.add_argument("--status", action="store_true", help="só mostrar o estado do login")
 
@@ -408,6 +413,7 @@ def _cmd_login(args: argparse.Namespace) -> int:
         regiao_atual=args.regiao or settings.region,
         arquivo=args.arquivo,
         regiao_forcada=args.regiao,
+        metodo="cookie" if getattr(args, "cookie", False) else "oauth",
         oculto=getpass.getpass,
     )
     if regiao and regiao != settings.region:
@@ -434,13 +440,16 @@ def _cmd_auth(args: argparse.Namespace) -> int:
         time.strftime("%d/%m/%Y %H:%M", time.localtime(int(str(guardado))))
         if guardado else "não registrado"
     )
+    metodo = str(estado.get("metodo") or "cookie")
     print("\n".join(ap.painel("Conta Amazon Music", pares=[
         ("Login", "sessão guardada neste aparelho (valor nunca exibido)"),
+        ("Método", "OAuth de aparelho (renova sozinho)" if metodo == "oauth" else "cookie"),
+        ("Conta", str(estado.get("cliente_nome") or "não registrada")),
         ("Região", str(estado.get("regiao") or settings.region or "não registrada")),
         ("Cookies", str(estado.get("cookies"))),
-        ("Origem", str(estado.get("origem") or "colado")),
+        ("Origem", str(estado.get("origem") or metodo)),
         ("Guardado em", quando),
-        ("Validação", "formato local ok; conferência no servidor pendente"),
+        ("Validação", "local ok; catálogo/manifesto pendentes na conta real"),
     ], linhas=["Trocar de conta: amdl login · Sair: amdl logout"])))
     return 0
 
@@ -538,7 +547,7 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         "Doctor — amazon-music-ultra",
         itens,
         acoes=[
-            ("amdl login", "entrar com a sessão da sua conta"),
+            ("amdl login", "entrar pelo navegador (OAuth)"),
             ("amdl config reset", "assistente de configuração"),
             ("amdl dl <url> --dry-run", "simular um download sem gravar"),
         ],
