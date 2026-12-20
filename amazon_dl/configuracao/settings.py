@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from ultra_core import configuracao as cfg_core
 from ultra_core.configuracao import ChaveConfig
 
+from amazon_dl.configuracao.accent import normalizar_accent, resolver_accent
 from amazon_dl.configuracao.constants import (
     DEFAULT_FOLDER_FORMAT,
     DEFAULT_PLAYLIST_FOLDER_FORMAT,
@@ -203,6 +204,9 @@ class Settings:
         self.interactive_layout = valor
 
     def validate(self) -> None:
+        # accent_color nunca é erro: nome válido vira o RGB da cor e
+        # inválido vira a cor padrão com aviso (configuracao/accent.py).
+        self.accent_color = resolver_accent(self.accent_color)
         self.directory = normalizar_pasta_download(self.directory, "directory")
         if self.quality not in QUALITY_MAP:
             raise ConfigError(f"quality inválida: {self.quality} (use 0, 1 ou 2)")
@@ -232,6 +236,18 @@ def carregar(pasta: str | None = None) -> Settings:
         try:
             cfg = cfg_core.ler_config(caminho)
             secao = cfg_core.secao_padrao(cfg, SECAO)
+            # accent_color resolvido ANTES da tabela do núcleo: o
+            # ultra-core 0.9.1 só aceita R;G;B e levantava ErroConfig
+            # para "red"/inválido, bloqueando até o login e o próprio
+            # `config set` que corrigiria. Nome válido vira o RGB da
+            # cor; inválido, a cor padrão com aviso -- só em memória,
+            # o config.ini do usuário não é reescrito.
+            if cfg.has_option(secao, "accent_color"):
+                cfg.set(
+                    secao,
+                    "accent_color",
+                    resolver_accent(cfg.get(secao, "accent_color")),
+                )
             valores = cfg_core.ler_valores(
                 cfg,
                 secao,
@@ -284,6 +300,15 @@ def definir(chave: str, valor: str, pasta: str | None = None) -> Settings:
         raise ConfigError(f"region inválida: {valor!r} (ex.: com.br, com, co.uk)")
     if chave == "directory":
         normalizar_pasta_download(valor, "directory")
+    if chave == "accent_color":
+        # Nome de cor básico vale: grava o R;G;B canônico (o núcleo só
+        # valida/grava esse formato). Inválido aqui é erro claro sem
+        # gravar -- diferente do valor já no config.ini, que nunca
+        # bloqueia comando nenhum.
+        aplicado, aviso = normalizar_accent(valor)
+        if aviso:
+            raise ConfigError(aviso)
+        valor = aplicado
     caminho = caminho_config(pasta)
     if not os.path.isfile(caminho):
         salvar(Settings(), pasta)
@@ -292,6 +317,29 @@ def definir(chave: str, valor: str, pasta: str | None = None) -> Settings:
     except cfg_core.ErroConfig as exc:
         raise ConfigError(str(exc)) from exc
     return carregar(pasta)
+
+
+def aviso_accent(pasta: str | None = None) -> str | None:
+    """Aviso do ``accent_color`` bruto do arquivo, ou None se válido.
+
+    Para o doctor: inválido não bloqueia nada (cai na cor padrão com
+    aviso na partida), mas é lá que a pessoa descobre o porquê da cor
+    diferente da escrita no config.ini. Nome válido não é aviso.
+    """
+    import configparser
+
+    caminho = caminho_config(pasta)
+    if not os.path.isfile(caminho):
+        return None
+    try:
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg.read(caminho, encoding="utf-8")
+        secao = SECAO if cfg.has_section(SECAO) else "DEFAULT"
+        bruto = cfg.get(secao, "accent_color", fallback="")
+    except Exception:
+        return None  # config ilegível já é erro próprio na leitura
+    _aplicado, aviso = normalizar_accent(bruto)
+    return aviso
 
 
 def completar(pasta: str | None = None) -> list[str]:

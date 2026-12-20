@@ -259,7 +259,7 @@ def test_colagem_recusa_terminal_com_eco(monkeypatch):
         return "segredo"
 
     # Sem terminal POSIX, cai para o getpass — que aqui não oculta.
-    monkeypatch.setattr(login_mod, "_abrir_tty", lambda: None)
+    monkeypatch.setattr(login_mod, "_candidatos_tty", lambda: [])
     monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_com_eco)
     with pytest.raises(AuthError, match="não consegue ocultar"):
         login_mod.oculto_padrao("Cole:\n- ")
