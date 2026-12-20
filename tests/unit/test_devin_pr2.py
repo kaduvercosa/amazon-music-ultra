@@ -122,3 +122,33 @@ def test_organize_artist_e_o_da_faixa(pasta_config, tmp_path):
         "--track-format", "{title}",
     ]) == 0
     assert (tmp_path / "Interprete" / "Titulo.flac").is_file()
+
+
+def test_organize_formato_ponto_e_raiz(pasta_config, tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    _flac(sub / "a.flac", TITLE="Titulo", ARTIST="Artista", ALBUM="Album",
+          TRACKNUMBER="1")
+    assert main([
+        "organize", str(tmp_path), "--folder-format", ".",
+    ]) == 0
+    assert (tmp_path / "01. Titulo.flac").is_file()
+    assert not (tmp_path / "Artista").exists()
+
+
+def test_organize_formato_pontos_nao_escapa(pasta_config, tmp_path):
+    _flac(tmp_path / "a.flac", TITLE="Titulo", ARTIST="Artista", ALBUM="Album",
+          TRACKNUMBER="1")
+    assert main([
+        "organize", str(tmp_path), "--folder-format", ".../{album}",
+    ]) == 0
+    assert (tmp_path / "Album" / "01. Titulo.flac").is_file()
+
+
+def test_organize_track_format_vazio_e_erro(pasta_config, tmp_path):
+    faixa = _flac(tmp_path / "a.flac", TITLE="Titulo", ARTIST="Artista",
+                  ALBUM="Album", TRACKNUMBER="1")
+    assert main([
+        "organize", str(tmp_path), "--track-format", ".",
+    ]) == 1
+    assert faixa.exists()

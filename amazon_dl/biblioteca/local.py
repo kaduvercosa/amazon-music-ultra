@@ -240,14 +240,21 @@ def organizar(
         except (KeyError, IndexError, ValueError) as exc:
             erros.append(f"{caminho}: formato inválido: {exc}")
             continue
+        # Limpa cada parte e descarta as que esvaziam (".", "..", "..."):
+        # formato "." é a raiz da biblioteca, e nenhuma parte vazia pode
+        # virar barra inicial que escape da raiz no os.path.join.
         partes = [
-            _nome_seguro(parte)
+            limpa
             for parte in pasta_rel.replace("\\", "/").split("/")
-            if parte.strip() and parte.strip() not in (".", "..")
+            if (limpa := _nome_seguro(parte))
         ]
-        pasta_rel = os.sep.join(partes) if partes else artista
+        pasta_rel = os.sep.join(partes)
+        nome_seguro = _nome_seguro(nome)
+        if not nome_seguro:
+            erros.append(f"{caminho}: formato inválido: nome de faixa vazio")
+            continue
         destino = os.path.join(
-            raiz, pasta_rel, _nome_seguro(nome) + os.path.splitext(caminho)[1].lower()
+            raiz, pasta_rel, nome_seguro + os.path.splitext(caminho)[1].lower()
         )
         if os.path.abspath(destino) == os.path.abspath(caminho):
             continue
