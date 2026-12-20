@@ -2,6 +2,12 @@
 
 ## Não lançado
 
+- Colagem da URL final do OAuth corrigida no a-Shell: a leitura oculta
+  saiu do modo canônico do getpass (que quebrava/travava a colagem
+  longa no aparelho) para modo cru do terminal, aceitando a URL em
+  rajadas, com quebra no meio e colagem sinalizada, sem ecoar o
+  segredo (só pontinhos de progresso); a extração limpa espaços/
+  quebras e pega só o código de autorização da URL.
 - Login OAuth de aparelho como principal, igual aos projetos de
   referência: `amdl login` mostra a URL, o usuário entra no navegador,
   cola a URL final (maplanding) com colagem oculta, o programa troca

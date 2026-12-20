@@ -25,9 +25,13 @@ amdl login
    um CAPTCHA; é o comportamento conhecido desse fluxo).
 4. Depois de entrar, o navegador cai numa **página em branco ou de
    erro** (`maplanding`). Isso é normal.
-5. Copie a **URL completa** da barra de endereço dessa página e cole
-   no programa. A colagem fica oculta (não aparece na tela nem no
-   histórico do terminal).
+5. Copie a **URL completa** da barra de endereço dessa página, cole
+   no programa e aperte Enter. A colagem fica oculta (não aparece na
+   tela nem no histórico do terminal; só surgem pontinhos conforme
+   ela chega) e o programa pega só o código de autorização de dentro
+   da URL. Colar no a-Shell funciona: a leitura aceita a URL longa em
+   pedaços e até com quebra de linha no meio. Nunca cole essa URL em
+   outro lugar (chat, nota): ela traz o código da sua conta.
 
 O programa troca o código da URL por tokens, registra o aparelho e
 guarda tudo só neste aparelho (`credentials.json`, permissão 0600).
