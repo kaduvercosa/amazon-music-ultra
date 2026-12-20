@@ -101,3 +101,24 @@ def test_guia_nao_recomenda_nota_sincronizada():
     assert "nota sincronizada" in texto  # só como aviso para NÃO usar
     assert "apagando qualquer cópia" in texto
     assert os.path.sep  # mantém import usado
+
+
+def test_organize_formato_nao_escapa_da_biblioteca(pasta_config, tmp_path):
+    _flac(tmp_path / "a.flac", TITLE="Titulo", ARTIST="Artista", ALBUM="Album",
+          TRACKNUMBER="1")
+    assert main([
+        "organize", str(tmp_path),
+        "--folder-format", "./{album_artist}",
+        "--track-format", "{disc_number}.{track_number} - {track_title_base}",
+    ]) == 0
+    assert (tmp_path / "Artista" / "01.01 - Titulo.flac").is_file()
+
+
+def test_organize_artist_e_o_da_faixa(pasta_config, tmp_path):
+    _flac(tmp_path / "a.flac", TITLE="Titulo", ARTIST="Interprete",
+          ALBUMARTIST="Coletanea", ALBUM="Album", TRACKNUMBER="1")
+    assert main([
+        "organize", str(tmp_path), "--folder-format", "{artist}",
+        "--track-format", "{title}",
+    ]) == 0
+    assert (tmp_path / "Interprete" / "Titulo.flac").is_file()

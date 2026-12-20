@@ -219,8 +219,11 @@ def organizar(
         numero_fmt = f"{int(numero):02d}" if numero.isdigit() else numero
         ano = _primeira(tags, "date", "year")[:4]
         valores = {
-            "album_artist": artista, "artist": artista, "album": album,
-            "title": titulo, "track_title": titulo, "track_number": numero_fmt,
+            "album_artist": artista,
+            "artist": _nome_seguro(_primeira(tags, "artist")) or artista,
+            "album": album,
+            "title": titulo, "track_title": titulo, "track_title_base": titulo,
+            "track_number": numero_fmt,
             "disc_number": _primeira(tags, "discnumber").split("/")[0] or "01",
             "year": ano, "quality_tag": "", "quality": "",
             "playlist_name": album,
@@ -237,9 +240,12 @@ def organizar(
         except (KeyError, IndexError, ValueError) as exc:
             erros.append(f"{caminho}: formato inválido: {exc}")
             continue
-        pasta_rel = os.sep.join(
-            _nome_seguro(parte) for parte in pasta_rel.replace("\\", "/").split("/") if parte.strip()
-        )
+        partes = [
+            _nome_seguro(parte)
+            for parte in pasta_rel.replace("\\", "/").split("/")
+            if parte.strip() and parte.strip() not in (".", "..")
+        ]
+        pasta_rel = os.sep.join(partes) if partes else artista
         destino = os.path.join(
             raiz, pasta_rel, _nome_seguro(nome) + os.path.splitext(caminho)[1].lower()
         )
