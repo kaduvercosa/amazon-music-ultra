@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import shutil
+import time
 from collections import Counter, defaultdict
 
 EXTENSOES = (".flac", ".m4a", ".mp3", ".ogg", ".opus")
@@ -140,7 +141,7 @@ def artistas(raiz: str) -> list[tuple[str, int]]:
     return sorted(contagem.items(), key=lambda item: (-item[1], item[0].lower()))
 
 
-def limpeza(raiz: str, *, apagar: bool = False) -> dict[str, list[str]]:
+def limpeza(raiz: str, *, apagar: bool = False, idade_horas: float | None = None) -> dict[str, list[str]]:
     """Temporários de download e pastas vazias; só apaga com ``apagar``."""
     temporarios: list[str] = []
     for pasta, _sub, arquivos in os.walk(raiz):
@@ -153,6 +154,10 @@ def limpeza(raiz: str, *, apagar: bool = False) -> dict[str, list[str]]:
                 base.endswith(ext + temp) for ext in EXTENSOES for temp in TEMPORARIOS
             )
             if eh_sobra and os.path.isfile(caminho):
+                if idade_horas is not None:
+                    idade = (time.time() - os.path.getmtime(caminho)) / 3600
+                    if idade < idade_horas:
+                        continue
                 temporarios.append(caminho)
     vazias: list[str] = []
     for pasta, subpastas, arquivos in os.walk(raiz, topdown=False):
@@ -186,7 +191,13 @@ def _mover(origem: str, destino: str) -> None:
     shutil.move(origem, destino)
 
 
-def organizar(raiz: str, *, dry_run: bool = False) -> tuple[list[tuple[str, str]], list[str]]:
+def organizar(
+    raiz: str,
+    *,
+    dry_run: bool = False,
+    folder_format: str = "",
+    track_format: str = "",
+) -> tuple[list[tuple[str, str]], list[str]]:
     """Move para ``Artista/Álbum/NN. Título`` pelas tags, sem sobrescrever.
 
     O ``.lrc`` ao lado acompanha a faixa. Destinos aceitos são reservados
@@ -205,9 +216,49 @@ def organizar(raiz: str, *, dry_run: bool = False) -> tuple[list[tuple[str, str]
             erros.append(f"{caminho}: tags insuficientes (artista/álbum/título)")
             continue
         numero = _primeira(tags, "tracknumber").split("/")[0].strip()
-        prefixo = f"{int(numero):02d}. " if numero.isdigit() else ""
+        numero_fmt = f"{int(numero):02d}" if numero.isdigit() else numero
+        ano = _primeira(tags, "date", "year")[:4]
+        valores = {
+            "album_artist": artista,
+            "artist": _nome_seguro(_primeira(tags, "artist")) or artista,
+            "album": album,
+            "title": titulo, "track_title": titulo, "track_title_base": titulo,
+            "track_number": numero_fmt,
+            "disc_number": _primeira(tags, "discnumber").split("/")[0] or "01",
+            "year": ano, "quality_tag": "", "quality": "",
+            "playlist_name": album,
+        }
+        try:
+            pasta_rel = (
+                folder_format.format(**valores) if folder_format
+                else os.path.join(artista, album)
+            )
+            nome = (
+                track_format.format(**valores) if track_format
+                else (f"{numero_fmt}. " if numero_fmt else "") + titulo
+            )
+        except (KeyError, IndexError, ValueError) as exc:
+            erros.append(f"{caminho}: formato inválido: {exc}")
+            continue
+        # Limpa cada parte e descarta as que esvaziam (".", "..", "..."):
+        # nenhuma parte vazia pode virar barra inicial que escape da raiz
+        # no os.path.join. Raiz da biblioteca só quando o formato pede
+        # explicitamente ("." ou "./"); formato que esvazia por falta de
+        # metadado (ex.: "{year}" sem ano) agrupa pelo artista.
+        partes = [
+            limpa
+            for parte in pasta_rel.replace("\\", "/").split("/")
+            if (limpa := _nome_seguro(parte))
+        ]
+        if not partes and folder_format.strip() not in (".", "./", ".\\"):
+            partes = [artista]
+        pasta_rel = os.sep.join(partes)
+        nome_seguro = _nome_seguro(nome)
+        if not nome_seguro:
+            erros.append(f"{caminho}: formato inválido: nome de faixa vazio")
+            continue
         destino = os.path.join(
-            raiz, artista, album, prefixo + titulo + os.path.splitext(caminho)[1].lower()
+            raiz, pasta_rel, nome_seguro + os.path.splitext(caminho)[1].lower()
         )
         if os.path.abspath(destino) == os.path.abspath(caminho):
             continue
@@ -231,7 +282,7 @@ def organizar(raiz: str, *, dry_run: bool = False) -> tuple[list[tuple[str, str]
 
 
 def normalizar_tags(
-    raiz: str, *, dry_run: bool = False, multi: bool = False
+    raiz: str, *, dry_run: bool = False, multi: bool = False, limite: int | None = None
 ) -> tuple[int, list[str]]:
     """Retag local FLAC: multi-tags (se ligado) e valores vazios fora.
 
@@ -240,7 +291,10 @@ def normalizar_tags(
     """
     alterados = 0
     erros: list[str] = []
-    for caminho in listar_audio(raiz):
+    candidatos = [c for c in listar_audio(raiz) if c.lower().endswith(".flac")]
+    if limite is not None:
+        candidatos = candidatos[: max(0, limite)]
+    for caminho in candidatos:
         if not caminho.lower().endswith(".flac"):
             continue
         from mutagen.flac import FLAC
