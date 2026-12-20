@@ -14,12 +14,12 @@ A normalização de pasta no iOS/a-Shell é a mesma correção dos irmãos
 from __future__ import annotations
 
 import os
-import sys
 from dataclasses import dataclass, field
 
 from ultra_core import configuracao as cfg_core
 from ultra_core.configuracao import ChaveConfig
 
+from amazon_dl.configuracao import paths
 from amazon_dl.configuracao.accent import normalizar_accent, resolver_accent
 from amazon_dl.configuracao.constants import (
     DEFAULT_FOLDER_FORMAT,
@@ -31,13 +31,13 @@ from amazon_dl.configuracao.constants import (
 from amazon_dl.nucleo.exceptions import ConfigError
 
 SECAO = "amazon-music-ultra"
-NOME_CONFIG = "config.ini"
-NOME_CREDENCIAIS = "credentials.json"
+NOME_CONFIG = paths.NOME_CONFIG
+NOME_CREDENCIAIS = paths.NOME_CREDENCIAIS
 
 # Extras da plataforma sobre a tabela comum do núcleo.
 CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     ChaveConfig("region", "texto", "", descricao="região da conta (com.br, com, co.uk...)"),
-    ChaveConfig("widevine_cdm", "texto", "", descricao="arquivo CDM Widevine do usuário"),
+    ChaveConfig("widevine_cdm", "texto", "", descricao="arquivo CDM Widevine do usuário (vazio = descobrir em Documents)"),
     ChaveConfig("check_storage", "bool", "true", descricao="verificar espaço antes de baixar"),
     ChaveConfig("multi_value_tags", "bool", "false", descricao="tags com vários valores"),
     ChaveConfig("synced_lyrics", "bool", "true", descricao="preferir letra sincronizada"),
@@ -68,39 +68,16 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
 
 
 def _eh_ios() -> bool:
-    return sys.platform in ("ios", "darwin") and os.path.isdir(
-        os.path.expanduser("~/Documents")
-    ) and "/Containers/Data/Application/" in os.path.expanduser("~")
+    return paths.eh_ios()
 
 
 def normalizar_pasta_download(caminho: str, chave: str = "directory") -> str:
     bruto = (caminho or "").strip()
     if not bruto:
         raise ConfigError(f"{chave} vazia: configure uma pasta de download")
-    if bruto == "~" or bruto.startswith("~/"):
-        expandido = os.path.join(os.path.expanduser("~"), bruto[2:].lstrip("/"))
-    elif "$PWD" in bruto:
-        expandido = bruto.replace("$PWD", os.getcwd())
-    else:
-        expandido = os.path.expandvars(os.path.expanduser(bruto))
-    if not os.path.isabs(expandido):
-        base = os.path.expanduser("~/Documents") if _eh_ios() else os.getcwd()
-        expandido = os.path.join(base, expandido)
-    expandido = os.path.normpath(expandido)
+    expandido = paths.normalizar_caminho_ios(bruto)
     if expandido == os.path.sep:
         raise ConfigError(f"{chave} aponta para a raiz ({caminho!r}); escolha uma pasta")
-    if _eh_ios():
-        casa = os.path.normpath(os.path.expanduser("~"))
-        documentos = os.path.join(casa, "Documents")
-        marcador = "/Containers/Data/Application/"
-        if marcador in expandido and not (
-            expandido == documentos or expandido.startswith(documentos + os.sep)
-        ):
-            resto = expandido.split(marcador, 1)[1]
-            partes = resto.split(os.sep)[1:]
-            if partes and partes[0] == "Documents":
-                partes = partes[1:]
-            expandido = os.path.normpath(os.path.join(documentos, *partes)) if partes else documentos
     return expandido
 
 
@@ -112,17 +89,11 @@ def pasta_perfil(nome: str) -> str:
 
 
 def pasta_config_padrao() -> str:
-    env = os.environ.get("AMAZON_MUSIC_ULTRA_CONFIG_DIR")
-    if env:
-        return os.path.normpath(os.path.expanduser(env))
-    if _eh_ios():
-        return os.path.join(os.path.expanduser("~/Documents"), ".amazon-music-ultra")
-    return os.path.join(os.path.expanduser("~"), ".config", "amazon-music-ultra")
+    return paths.pasta_config_padrao()
 
 
 def default_download_folder() -> str:
-    base = os.path.expanduser("~/Documents") if _eh_ios() else os.path.expanduser("~")
-    return os.path.join(base, "Amazon Music Downloads")
+    return paths.default_download_folder()
 
 
 @dataclass
@@ -165,6 +136,9 @@ class Settings:
     disable_keyring: bool = False
     region: str = ""
     widevine_cdm: str = ""
+    # De onde o widevine_cdm veio nesta leitura ("configurado" ou
+    # "descoberto" em Documents); não mora no config.ini.
+    widevine_origem: str = ""
     albums_only: bool = False
     no_m3u: bool = False
     playlist_as_albums: bool = False
@@ -208,6 +182,8 @@ class Settings:
         # inválido vira a cor padrão com aviso (configuracao/accent.py).
         self.accent_color = resolver_accent(self.accent_color)
         self.directory = normalizar_pasta_download(self.directory, "directory")
+        if self.widevine_cdm.strip():
+            self.widevine_cdm = paths.normalizar_caminho_ios(self.widevine_cdm)
         if self.quality not in QUALITY_MAP:
             raise ConfigError(f"quality inválida: {self.quality} (use 0, 1 ou 2)")
         if not 1 <= int(self.max_workers) <= 32:
@@ -222,11 +198,11 @@ class Settings:
 _REGIOES_CONHECIDAS = frozenset(
     {"com.br", "com", "co.uk", "de", "fr", "es", "it", "ca", "co.jp", "com.au", "in", "com.mx"}
 )
-_CAMPOS = {f.name for f in Settings.__dataclass_fields__.values()}
+_CAMPOS = {f.name for f in Settings.__dataclass_fields__.values()} - {"widevine_origem"}
 
 
 def caminho_config(pasta: str | None = None) -> str:
-    return os.path.join(pasta or pasta_config_padrao(), NOME_CONFIG)
+    return paths.caminho_config(pasta)
 
 
 def carregar(pasta: str | None = None) -> Settings:
@@ -265,7 +241,32 @@ def carregar(pasta: str | None = None) -> Settings:
     conhecidos = {k: v for k, v in valores.items() if k in _CAMPOS}
     settings = Settings(**conhecidos)  # type: ignore[arg-type]
     settings.validate()
+    _resolver_widevine(settings, pasta)
     return settings
+
+
+def _resolver_widevine(settings: Settings, pasta: str | None) -> None:
+    """Descobre o ``.wvd`` em Documents e registra o caminho.
+
+    Configurado e existente vence. Vazio ou sumido cai para a
+    descoberta (``configuracao/paths.py``) e o caminho achado é
+    gravado no config.ini existente, para os downloads seguintes
+    puxarem dele direto. Sem config.ini ainda, vale em memória e o
+    registro acontece quando o arquivo nascer (assistente/config
+    set). Falha ao gravar nunca bloqueia comando nenhum.
+    """
+    caminho, origem = paths.resolver_wvd(settings.widevine_cdm, pasta)
+    settings.widevine_origem = origem
+    if not caminho or caminho == settings.widevine_cdm:
+        settings.widevine_cdm = caminho
+        return
+    settings.widevine_cdm = caminho
+    arquivo = caminho_config(pasta)
+    if os.path.isfile(arquivo):
+        try:
+            cfg_core.definir(arquivo, SECAO, "widevine_cdm", caminho, extras=CHAVES_EXTRAS)
+        except Exception:
+            pass  # registro é conveniência; a descoberta repete na próxima
 
 
 def salvar(settings: Settings, pasta: str | None = None) -> str:
@@ -300,6 +301,10 @@ def definir(chave: str, valor: str, pasta: str | None = None) -> Settings:
         raise ConfigError(f"region inválida: {valor!r} (ex.: com.br, com, co.uk)")
     if chave == "directory":
         normalizar_pasta_download(valor, "directory")
+    if chave == "widevine_cdm" and valor.strip():
+        # Nome solto ou ~/... resolve como nos irmãos (Documents no
+        # iOS); grava o caminho absoluto para não depender do cwd.
+        valor = paths.normalizar_caminho_ios(valor)
     if chave == "accent_color":
         # Nome de cor básico vale: grava o R;G;B canônico (o núcleo só
         # valida/grava esse formato). Inválido aqui é erro claro sem

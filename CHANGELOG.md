@@ -2,6 +2,17 @@
 
 ## Não lançado
 
+- Caminhos estáveis no Documents (iOS/a-Shell) e descoberta do
+  `.wvd`: novo `configuracao/paths.py` no desenho do `paths.py` do
+  qobuz — config e credenciais em `Documents/.amazon-music-ultra`,
+  um `.wvd` existente colocado pelo usuário em `Documents` ou
+  subpasta combinada é descoberto, o caminho é registrado em
+  `widevine_cdm` e os downloads puxam dele direto (configurado
+  existente vence; configurado sumido cai para a descoberta).
+  `doctor` mostra config, credenciais e origem/caminho do CDM sem
+  expor segredo. O programa não cria nem extrai credencial
+  Widevine: um `.wvd` válido não nasce do login da Amazon.
+  Confirmação no iPhone/a-Shell real continua pendente.
 - Download implementado igual ao amzdl (pedido após o login funcionar
   no aparelho real e o `dl` parar na validação pendente): metadados
   pela API mobile assinada com ADP (RSA PKCS#1 v1.5/SHA-256 em Python

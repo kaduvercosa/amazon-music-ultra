@@ -51,7 +51,10 @@ código de autorização (copiada cortada antes do `?`).
 ## Depois do login: o download pede o .wvd
 
 Login não basta para baixar: o stream é protegido por Widevine e o
-download usa o seu CDM (`.wvd`) como extra opcional. Passo a passo e
+download usa o seu CDM (`.wvd`) como extra opcional: coloque o
+arquivo na pasta Documents do a-Shell e rode `amdl doctor` — a
+descoberta é automática e o caminho fica registrado junto das
+credenciais (`Documents/.amazon-music-ultra`). Passo a passo e
 segurança em [WIDEVINE.md](WIDEVINE.md). Login só por cookie também
 não baixa (a API mobile exige o aparelho registrado no OAuth) — ele
 serve para estado/diagnóstico; para baixar, rode o login OAuth.

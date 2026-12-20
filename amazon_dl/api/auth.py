@@ -25,7 +25,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 
-from amazon_dl.configuracao.settings import NOME_CREDENCIAIS, pasta_config_padrao
+from amazon_dl.configuracao import paths
 from amazon_dl.nucleo.exceptions import AuthError
 
 REGIOES: dict[str, str] = {
@@ -189,7 +189,8 @@ def ler_cookies_txt(caminho: str, regiao_forcada: str = "") -> Sessao:
 
 
 def _caminho(pasta: str | None = None) -> str:
-    return os.path.join(pasta or pasta_config_padrao(), NOME_CREDENCIAIS)
+    # Documents/.amazon-music-ultra no iOS/a-Shell (configuracao/paths.py).
+    return paths.caminho_credenciais(pasta)
 
 
 def salvar_sessao(sessao: Sessao, pasta: str | None = None) -> str:
