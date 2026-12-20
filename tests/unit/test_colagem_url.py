@@ -140,6 +140,13 @@ def test_atalho_alt_letra_nao_entra_na_url():
     assert texto == URL_LONGA_FALSA
 
 
+def test_esc_nao_engole_enter_nem_ctrl_c():
+    texto, _ = _colar([b"abc\x1b\r"])
+    assert texto == "abc"
+    with pytest.raises(KeyboardInterrupt):
+        _colar([b"abc\x1b\x03"])
+
+
 def test_backspace_corrige_e_enter_conclui():
     texto, _ = _colar([b"abc\x7f\x7fd\r"])
     assert texto == "ad"
