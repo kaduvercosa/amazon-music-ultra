@@ -244,7 +244,7 @@ def test_assistente_segue_sem_login_se_oauth_recusado(pasta_config, capsys):
         permitir_pular=True,
         perguntar=lambda prompt: next(respostas),
         oculto=lambda prompt: URL_FINAL,
-        transporte=_resposta_registro(400),
+        transporte=lambda url, corpo: (400, {}),
     )
     assert not guardou and regiao == "com.br"
     assert "Seguindo sem login" in capsys.readouterr().out
@@ -261,3 +261,40 @@ def test_colagem_recusa_terminal_com_eco(monkeypatch):
     monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_com_eco)
     with pytest.raises(AuthError, match="não consegue ocultar"):
         login_mod.oculto_padrao("Cole:\n- ")
+
+
+def test_renovacao_nao_sobrescreve_login_mais_recente(pasta_config):
+    antiga = auth.Sessao(
+        metodo="oauth",
+        regiao="com.br",
+        cookie="session-id=ana",
+        access_token="velho",
+        refresh_token="refresh-ana",
+        token_expira_em=int(time.time()) - 10,
+        device_serial="serial-ana",
+    )
+    auth.salvar_sessao(antiga, pasta_config)
+
+    def transporte(url, corpo):
+        # Outro terminal troca de conta enquanto a Amazon responde.
+        auth.salvar_cookie("session-id=bruno", pasta_config)
+        return 200, {"access_token": "novo-ana", "expires_in": 3600}
+
+    pronta = oauth.garantir_sessao(pasta_config, transporte=transporte)
+    assert pronta.cookie == "session-id=bruno"
+    assert auth.carregar_cookie(pasta_config) == "session-id=bruno"
+
+
+def test_assistente_nao_grava_regiao_de_login_descartado(pasta_config):
+    auth.salvar_cookie("session-id=br", pasta_config)
+    respostas = iter(["trocar", "co.uk", "n"])
+    guardou, regiao = login_mod.executar_login(
+        pasta_config,
+        regiao_atual="com.br",
+        permitir_pular=True,
+        perguntar=lambda prompt: next(respostas),
+        oculto=lambda prompt: URL_FINAL,
+        transporte=lambda url, corpo: (400, {}),
+    )
+    assert not guardou and regiao == "com.br"
+    assert auth.carregar_cookie(pasta_config) == "session-id=br"

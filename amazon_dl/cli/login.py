@@ -249,11 +249,13 @@ def executar_login(
                 if resposta not in ("s", "sim", "y", "yes"):
                     if permitir_pular:
                         print("Seguindo sem login. Depois é só rodar: amdl login")
-                        return False, regiao
+                        # Sessão antiga mantida: região da tentativa
+                        # descartada não pode ir para a configuração.
+                        return False, regiao_atual if estado.get("logado") else regiao
                     raise
                 sessao = _fluxo_cookie(regiao, accent, permitir_pular, perguntar, oculto)
         if sessao is None:
-            return False, regiao
+            return False, regiao_atual if estado.get("logado") else regiao
     if sessao.metodo == "cookie" and not _confirmar_sem_sessao(sessao, perguntar):
         raise AuthError("login não guardado: material sem cookie de sessão reconhecido")
     destino = auth.salvar_sessao(sessao, pasta)

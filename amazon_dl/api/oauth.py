@@ -304,6 +304,13 @@ def garantir_sessao(
             sessao.token_expira_em is None or sessao.token_expira_em <= int(time.time())
         )
         if vencido:
+            refresh_lido = sessao.refresh_token
+            serial_lido = sessao.device_serial
             renovar(sessao, transporte=transporte)
+            # Login mais recente gravado durante a chamada vence: só
+            # grava a renovação se o disco ainda tem a sessão lida.
+            atual = auth.carregar_sessao(pasta)
+            if atual.refresh_token != refresh_lido or atual.device_serial != serial_lido:
+                return atual
             auth.salvar_sessao(sessao, pasta)
     return sessao
