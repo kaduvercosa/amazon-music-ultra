@@ -68,7 +68,7 @@ def test_comandos_locais_executam(pasta_config, tmp_path, capsys):
 
 
 def test_cleanup_e_organize(pasta_config, tmp_path):
-    faixa = _flac(tmp_path / "solto.flac", TITLE="Titulo", ARTIST="Artista", ALBUM="Album")
+    faixa = _flac(tmp_path / "a.flac", TITLE="Titulo", ARTIST="Artista", ALBUM="Album")
     temporario = tmp_path / "x.flac.part"
     temporario.write_bytes(b"x")
     assert main(["cleanup", str(tmp_path)]) == 0
@@ -129,3 +129,79 @@ def test_cookie_nasce_restrito_e_login_oculto(pasta_config, monkeypatch):
     assert auth.carregar_cookie(pasta_config) == "x=y"
     with pytest.raises(SystemExit):
         main(["login", "--cookie", "x=y"])
+
+
+def test_cleanup_nao_apaga_tmp_alheio(pasta_config, tmp_path):
+    sobra = tmp_path / "faixa.flac.part"
+    alheio = tmp_path / "sessao-de-edicao.tmp"
+    sobra.write_bytes(b"x")
+    alheio.write_bytes(b"x")
+    assert main(["cleanup", str(tmp_path), "--apagar"]) == 0
+    assert not sobra.exists() and alheio.exists()
+
+
+def test_cookie_sem_fchmod_preserva_anterior(pasta_config, monkeypatch):
+    auth.salvar_cookie("a=antigo", pasta_config)
+    monkeypatch.delattr("os.fchmod", raising=False)
+    auth.salvar_cookie("a=novo", pasta_config)
+    assert auth.carregar_cookie(pasta_config) == "a=novo"
+
+
+def test_letra_mp3_uslt_e_m4a(pasta_config, tmp_path):
+    from mutagen.id3 import ID3, USLT
+    from mutagen.mp4 import MP4
+
+    mp3 = tmp_path / "faixa.mp3"
+    mp3.write_bytes((b"\xff\xfb\x90\x00" + bytes(413)) * 4)
+    tags = ID3()
+    tags.add(USLT(encoding=3, lang="por", desc="", text="letra mp3"))
+    tags.save(str(mp3))
+    assert main(["lyrics", str(tmp_path)]) == 0
+    assert (tmp_path / "faixa.lrc").read_text(encoding="utf-8").strip() == "letra mp3"
+
+    # M4A mínimo via mutagen: cria tags num arquivo MP4 vazio não é
+    # trivial; cobre a leitura nativa com objeto falso mínimo.
+    from amazon_dl.biblioteca import local
+
+    class _Audio:
+        tags = {"\xa9lyr": ["letra m4a"]}
+
+    monkeypatch_file = local.letra_embutida
+    assert monkeypatch_file is not None
+    import mutagen
+
+    original = mutagen.File
+    mutagen.File = lambda caminho, easy=False: _Audio() if not easy else None
+    try:
+        assert local.letra_embutida(str(tmp_path / "x.m4a")) == "letra m4a"
+    finally:
+        mutagen.File = original
+    assert MP4 is not None
+
+
+def test_organize_lrc_colisao_e_link(pasta_config, tmp_path):
+    faixa = _flac(tmp_path / "a.flac", TITLE="Titulo", ARTIST="Artista", ALBUM="Album")
+    (tmp_path / "a.lrc").write_text("letra", encoding="utf-8")
+    copia = _flac(tmp_path / "b.flac", TITLE="Titulo", ARTIST="Artista", ALBUM="Album")
+    assert main(["organize", str(tmp_path), "--dry-run"]) == 1  # colisão prevista
+    assert faixa.exists() and copia.exists()
+    copia.unlink()
+    assert main(["organize", str(tmp_path)]) == 0
+    assert (tmp_path / "Artista" / "Album" / "Titulo.flac").is_file()
+    assert (tmp_path / "Artista" / "Album" / "Titulo.lrc").is_file()
+
+    acervo = tmp_path.parent / f"{tmp_path.name}-acervo"
+    real = _flac(acervo / "real.flac", TITLE="Outra", ARTIST="Artista", ALBUM="Album")
+    link = tmp_path / "link.flac"
+    os.symlink(os.path.relpath(real, tmp_path), link)
+    assert main(["organize", str(tmp_path)]) == 0
+    destino = tmp_path / "Artista" / "Album" / "Outra.flac"
+    assert destino.is_file() and os.path.isfile(destino)
+
+
+def test_inspect_corrompido_nao_derruba(pasta_config, tmp_path, capsys):
+    (tmp_path / "01.flac").write_bytes(b"fLaC" + bytes([0x80]) + (34).to_bytes(3, "big") + bytes(10))
+    _flac(tmp_path / "02.flac", TITLE="Boa", ARTIST="Artista")
+    assert main(["inspect", str(tmp_path)]) == 1
+    saida = capsys.readouterr()
+    assert "Boa" in saida.out and "01.flac" in saida.err

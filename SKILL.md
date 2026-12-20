@@ -56,4 +56,5 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
 - 2026-12-20: correções dos 9 apontamentos do devin-ai no PR #1 (perfil,
   assistente acessível, comandos locais reais, `%` em config, código de
   saída do módulo, completion executável, link quebrado, cookie 0600 e
-  login oculto), com regressões em `tests/unit/test_review_pr1.py`.
+  login oculto) e segunda rodada com 7 apontamentos do código de correção,
+  com regressões em `tests/unit/test_review_pr1.py`.

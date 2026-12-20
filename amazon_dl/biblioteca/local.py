@@ -49,14 +49,49 @@ def duplicatas(raiz: str) -> dict[str, list[str]]:
     return {h: cs for h, cs in por_hash.items() if len(cs) > 1}
 
 
-def _tags(caminho: str) -> dict[str, list[str]]:
-    """Tags em chaves minúsculas; {} se formato não reconhecido."""
-    from mutagen import File
+def _tags(caminho: str, *, estrito: bool = False) -> dict[str, list[str]]:
+    """Tags em chaves minúsculas; {} se formato não reconhecido.
 
-    audio = File(caminho, easy=True)
+    Arquivo corrompido não derruba lote: sem ``estrito`` devolve {};
+    com ``estrito`` vira ValueError nomeando o arquivo.
+    """
+    from mutagen import File, MutagenError
+
+    try:
+        audio = File(caminho, easy=True)
+    except (MutagenError, OSError) as exc:
+        if estrito:
+            raise ValueError(f"áudio ilegível: {caminho}: {exc}") from exc
+        return {}
     if audio is None or audio.tags is None:
         return {}
     return {str(k).lower(): [str(v) for v in valores] for k, valores in audio.tags.items()}
+
+
+def letra_embutida(caminho: str) -> str:
+    """Letra embutida nas tags nativas (FLAC, MP3 USLT, M4A ©lyr)."""
+    from mutagen import File, MutagenError
+
+    simples = _primeira(_tags(caminho), "lyrics", "unsyncedlyrics")
+    if simples:
+        return simples
+    try:
+        audio = File(caminho, easy=False)
+    except (MutagenError, OSError):
+        return ""
+    if audio is None or audio.tags is None:
+        return ""
+    for chave, valor in audio.tags.items():
+        if str(chave).upper().startswith("USLT"):
+            texto = str(getattr(valor, "text", "") or "").strip()
+            if texto:
+                return texto
+        if str(chave) == "\xa9lyr":
+            valores = valor if isinstance(valor, list) else [valor]
+            for item in valores:
+                if str(item).strip():
+                    return str(item).strip()
+    return ""
 
 
 def _primeira(tags: dict[str, list[str]], *chaves: str) -> str:
@@ -69,14 +104,17 @@ def _primeira(tags: dict[str, list[str]], *chaves: str) -> str:
 
 def inspecionar(caminho: str) -> dict[str, object]:
     """Propriedades reais de um arquivo; erro claro se ilegível."""
-    from mutagen import File
+    from mutagen import File, MutagenError
 
     if not os.path.isfile(caminho):
         raise ValueError(f"arquivo não encontrado: {caminho}")
-    audio = File(caminho, easy=False)
+    try:
+        audio = File(caminho, easy=False)
+    except (MutagenError, OSError) as exc:
+        raise ValueError(f"áudio ilegível: {caminho}: {exc}") from exc
     if audio is None:
         raise ValueError(f"formato de áudio não reconhecido: {caminho}")
-    tags = _tags(caminho)
+    tags = _tags(caminho, estrito=True)
     info = audio.info
     return {
         "caminho": caminho,
@@ -89,7 +127,7 @@ def inspecionar(caminho: str) -> dict[str, object]:
         "bit_depth": getattr(info, "bits_per_sample", None),
         "bitrate": getattr(info, "bitrate", None),
         "duracao": getattr(info, "length", None),
-        "tem_letra": bool(_primeira(tags, "lyrics", "unsyncedlyrics")),
+        "tem_letra": bool(letra_embutida(caminho)),
     }
 
 
@@ -108,7 +146,13 @@ def limpeza(raiz: str, *, apagar: bool = False) -> dict[str, list[str]]:
     for pasta, _sub, arquivos in os.walk(raiz):
         for nome in sorted(arquivos):
             caminho = os.path.join(pasta, nome)
-            if nome.lower().endswith(TEMPORARIOS) and os.path.isfile(caminho):
+            # Só sobra identificável de download de áudio (ex.:
+            # faixa.flac.part); .tmp alheio na biblioteca fica intacto.
+            base = nome.lower()
+            eh_sobra = any(
+                base.endswith(ext + temp) for ext in EXTENSOES for temp in TEMPORARIOS
+            )
+            if eh_sobra and os.path.isfile(caminho):
                 temporarios.append(caminho)
     vazias: list[str] = []
     for pasta, subpastas, arquivos in os.walk(raiz, topdown=False):
@@ -129,10 +173,29 @@ def _nome_seguro(texto: str) -> str:
     return re.sub(r'[/\\:*?"<>|]', "／", texto).strip(" .")
 
 
+def _mover(origem: str, destino: str) -> None:
+    """Move arquivo ou link; link relativo é recriado válido no destino."""
+    os.makedirs(os.path.dirname(destino), exist_ok=True)
+    if os.path.islink(origem):
+        alvo = os.readlink(origem)
+        if not os.path.isabs(alvo):
+            alvo_abs = os.path.normpath(os.path.join(os.path.dirname(origem), alvo))
+            os.symlink(os.path.relpath(alvo_abs, os.path.dirname(destino)), destino)
+            os.remove(origem)
+            return
+    shutil.move(origem, destino)
+
+
 def organizar(raiz: str, *, dry_run: bool = False) -> tuple[list[tuple[str, str]], list[str]]:
-    """Move para ``Artista/Álbum/NN. Título`` pelas tags, sem sobrescrever."""
+    """Move para ``Artista/Álbum/NN. Título`` pelas tags, sem sobrescrever.
+
+    O ``.lrc`` ao lado acompanha a faixa. Destinos aceitos são reservados
+    no planejamento, então a simulação prevê as mesmas colisões da
+    execução real.
+    """
     movidos: list[tuple[str, str]] = []
     erros: list[str] = []
+    reservados: set[str] = set()
     for caminho in listar_audio(raiz):
         tags = _tags(caminho)
         artista = _nome_seguro(_primeira(tags, "albumartist", "artist"))
@@ -148,13 +211,22 @@ def organizar(raiz: str, *, dry_run: bool = False) -> tuple[list[tuple[str, str]
         )
         if os.path.abspath(destino) == os.path.abspath(caminho):
             continue
-        if os.path.exists(destino):
-            erros.append(f"{caminho}: destino já existe: {destino}")
+        lrc_origem = os.path.splitext(caminho)[0] + ".lrc"
+        pares = [(caminho, destino)]
+        if os.path.isfile(lrc_origem):
+            pares.append((lrc_origem, os.path.splitext(destino)[0] + ".lrc"))
+        colisao = next(
+            (d for _o, d in pares if os.path.exists(d) or os.path.abspath(d) in reservados),
+            "",
+        )
+        if colisao:
+            erros.append(f"{caminho}: destino já existe: {colisao}")
             continue
-        movidos.append((caminho, destino))
-        if not dry_run:
-            os.makedirs(os.path.dirname(destino), exist_ok=True)
-            shutil.move(caminho, destino)
+        for origem, alvo in pares:
+            reservados.add(os.path.abspath(alvo))
+            movidos.append((origem, alvo))
+            if not dry_run:
+                _mover(origem, alvo)
     return movidos, erros
 
 
@@ -230,7 +302,7 @@ def pendencias_retry(raiz: str) -> list[str]:
 
 def gravar_lrc_embutido(caminho: str) -> bool:
     """Grava ``.lrc`` ao lado a partir da letra embutida, se houver."""
-    letra = _primeira(_tags(caminho), "lyrics", "unsyncedlyrics")
+    letra = letra_embutida(caminho)
     if not letra:
         return False
     destino = os.path.splitext(caminho)[0] + ".lrc"

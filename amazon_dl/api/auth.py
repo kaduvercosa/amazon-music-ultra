@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import tempfile
 
 from amazon_dl.configuracao.settings import NOME_CREDENCIAIS, pasta_config_padrao
 from amazon_dl.nucleo.exceptions import AuthError, NaoVerificadoError
@@ -28,18 +29,26 @@ def salvar_cookie(cookie: str, pasta: str | None = None) -> str:
     if not cookie or "=" not in cookie:
         raise AuthError("cookie vazio ou sem formato 'nome=valor; ...'")
     destino = _caminho(pasta)
-    os.makedirs(os.path.dirname(destino), mode=0o700, exist_ok=True)
-    # Nasce restrito: 0600 já na criação (e fchmod cobre arquivo antigo
-    # com permissão larga), antes de qualquer byte do cookie ser gravado.
-    fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+    pasta_destino = os.path.dirname(destino)
+    os.makedirs(pasta_destino, mode=0o700, exist_ok=True)
+    # Grava em temporário restrito (0600 já na criação) e só substitui o
+    # anterior com a gravação completa: falha no meio não apaga o login
+    # antigo. fchmod é opcional (Windows < 3.13 não tem).
+    fd, temporario = tempfile.mkstemp(dir=pasta_destino, prefix=".credentials-", suffix=".tmp")
     try:
-        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        fchmod = getattr(os, "fchmod", None)
+        if fchmod is not None:
+            fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fd = -1
             json.dump({"cookie": cookie}, fh)
-    finally:
+        os.replace(temporario, destino)
+    except BaseException:
         if fd >= 0:
             os.close(fd)
+        if os.path.exists(temporario):
+            os.remove(temporario)
+        raise
     return destino
 
 
