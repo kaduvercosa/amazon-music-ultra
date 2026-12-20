@@ -2,6 +2,14 @@
 
 ## Não lançado
 
+- Colagem da URL aceita no a-Shell real: prompt e pontinhos vão para
+  o stderr, nunca para o descritor de leitura. No a-Shell o stdin é
+  pipe somente leitura (isatty virtual, termios simulado ligando o
+  modo interativo sem eco) e escrever o prompt nele descartava o
+  candidato antes de ler qualquer byte — a colagem não era aceita
+  em nenhum teclado. Sem nenhum caminho oculto, a leitura degrada
+  para visível avisando na tela antes, em vez de recusar o login.
+  Confirmação no iPhone/a-Shell real continua pendente.
 - Login no a-Shell sem `[Errno 9] Bad file descriptor`: a leitura
   oculta tenta o stdin (onde a pessoa digita) antes do `/dev/tty`,
   que no aparelho real abria mas recusava `termios`; descritor que

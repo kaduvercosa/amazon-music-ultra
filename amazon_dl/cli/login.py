@@ -11,9 +11,16 @@ assistente.
 A colagem é oculta e lida em modo cru do terminal (sem eco e sem o
 limite de linha do modo canônico, que no a-Shell quebrava a colagem
 da URL longa), cada formato é validado com erro
-nomeando o problema e nada é gravado se a troca falhar. O fluxo OAuth
-ainda não foi verificado na conta real — dito na tela, sem fingir, e
-com a alternativa do cookie oferecida se a Amazon recusar.
+nomeando o problema e nada é gravado se a troca falhar. Prompt e
+pontinhos vão para o stderr, nunca para o descritor de leitura: no
+a-Shell o stdin é um pipe somente leitura (com ``isatty`` virtual e
+``termios`` simulado, cujo ``tcgetattr`` liga o modo interativo sem
+eco), e escrever o prompt nele descartava o candidato antes de ler
+qualquer byte — a colagem não era aceita em nenhum teclado. Sem
+nenhum caminho oculto, a leitura degrada para visível avisando na
+tela antes, em vez de recusar e deixar o login impossível. O fluxo
+OAuth ainda não foi verificado na conta real — dito na tela, sem
+fingir, e com a alternativa do cookie oferecida se a Amazon recusar.
 """
 
 from __future__ import annotations
@@ -65,11 +72,13 @@ def _candidatos_tty() -> list[tuple[int, bool]]:
     O ``/dev/tty`` continua
     como candidato para stdin redirecionado. Mesmo aparelho dos dois
     lados entra duas vezes de propósito: identidade de dispositivo
-    não garante os mesmos direitos -- com stdin aberto somente
-    leitura (``< /dev/tty``), só o ``/dev/tty`` reaberto em
-    ``O_RDWR`` consegue escrever prompt/pontinhos; descartá-lo pela
-    deduplicação jogava a colagem longa no getpass canônico, que
-    trunca no limite de linha e podia gravar cookie cortado.
+    não garante os mesmos direitos de leitura, e descartar o
+    segundo pela deduplicação já jogou a colagem longa no getpass
+    canônico, que trunca no limite de linha e podia gravar cookie
+    cortado. Prompt/pontinhos não pesam mais nessa escolha: vão
+    para o stderr, nunca para o descritor de leitura (no a-Shell o
+    stdin é pipe somente leitura e escrever nele descartava o
+    candidato antes de qualquer byte da colagem).
     """
     candidatos: list[tuple[int, bool]] = []
 
@@ -91,6 +100,29 @@ def _candidatos_tty() -> list[tuple[int, bool]]:
     return candidatos
 
 
+def _mostrar(texto: str) -> None:
+    """Escreve prompt/pontinhos no stderr, nunca no fd de leitura.
+
+    No a-Shell o stdin é a ponta de leitura de um pipe: escrever nele
+    falha com EBADF e era isso que descartava o candidato stdin
+    antes de ler qualquer byte da colagem (diagnóstico no fonte do
+    a-Shell: sem PTY, ``isatty`` virtual, colagem como uma rajada só
+    de bytes, igual nos dois teclados). Falha ao mostrar nunca pode
+    derrubar a leitura.
+    """
+    bruto = texto.encode("utf-8", "replace")
+    try:
+        os.write(sys.stderr.fileno(), bruto)
+        return
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        sys.stderr.write(texto)
+        sys.stderr.flush()
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
 def _ler_oculto_tty(fd: int, prompt: str) -> str:
     """Lê a colagem em modo cru: sem eco, sem limite de linha.
 
@@ -104,6 +136,14 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
     (bracketed paste), e só conclui no Enter sem continuação atrás.
     Nada do segredo é ecoado: só um ponto a cada 64 caracteres, para
     a pessoa saber que a colagem chegou.
+
+    No a-Shell não há PTY: o stdin é um pipe somente leitura com
+    ``isatty`` virtual e ``termios`` simulado -- ``tcgetattr``
+    inventa as flags e liga o modo interativo (bytes direto no
+    pipe, sem eco e sem editor de linha), ``tcsetattr`` é no-op.
+    Por isso prompt e pontinhos vão para o stderr (``_mostrar``) e
+    nunca para ``fd``: escrever no fd de leitura falhava e o
+    candidato era descartado antes da colagem, em qualquer teclado.
     """
     import termios
 
@@ -128,9 +168,9 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
     try:
         try:
             termios.tcsetattr(fd, termios.TCSANOW, cru)
-            os.write(fd, prompt.encode("utf-8", "replace"))
         except (OSError, termios.error) as exc:
             raise _TerminalSemModoCru(str(exc)) from exc
+        _mostrar(prompt)
         while True:
             try:
                 bruto = os.read(fd, 4096)
@@ -224,7 +264,7 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
                     )
                 if len(caracteres) // 64 > pontos:
                     pontos = len(caracteres) // 64
-                    os.write(fd, "•".encode())
+                    _mostrar("•")
             if concluiu:
                 break
     finally:
@@ -232,25 +272,52 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
             termios.tcsetattr(fd, termios.TCSANOW, anterior)
         except (OSError, termios.error):
             pass  # restaurar nunca mascara o resultado nem o Ctrl+C
-        try:
-            os.write(fd, b"\n")
-        except OSError:
-            pass
+        _mostrar("\n")
     return "".join(caracteres)
 
 
+def _ler_visivel(prompt: str) -> str:
+    """Último recurso: colagem visível, avisada antes na tela.
+
+    Só quando nenhum caminho oculto existe (sem candidato em modo
+    cru e o getpass sem conseguir desligar o eco ou quebrando no
+    descritor). Recusar aqui deixava o login impossível no aparelho
+    real; degradar avisando é melhor que travar -- a pessoa decide
+    colar sabendo que aparece, e apaga a tela depois. EOF continua
+    EOF, para o Ctrl+D não virar colagem vazia silenciosa.
+    """
+    _mostrar(
+        "[!] Este terminal não aceitou a leitura oculta: a colagem vai\n"
+        "    aparecer na tela. Cole, aperte Enter e apague a tela depois\n"
+        "    (a alternativa sem colar é: amdl login --arquivo cookies.txt).\n"
+    )
+    _mostrar(prompt)
+    try:
+        linha = sys.stdin.readline()
+    except (AttributeError, OSError, ValueError) as exc:
+        raise AuthError(
+            "este terminal não aceitou nem a leitura visível da "
+            "colagem, então nada foi guardado. Use a alternativa: "
+            "amdl login --arquivo cookies.txt"
+        ) from exc
+    if not linha:
+        raise EOFError
+    return linha.rstrip("\r\n")
+
+
 def oculto_padrao(prompt: str) -> str:
-    """Colagem oculta de verdade: sem eco desligável, recusa colar.
+    """Colagem oculta de verdade; sem caminho oculto, degrada avisando.
 
     Segredo (URL com código, cookie) não pode aparecer na tela. Com
     terminal POSIX, lê em modo cru (``_ler_oculto_tty``), que aceita
     a colagem longa do a-Shell, tentando cada descritor candidato:
     um que recuse termios (o ``/dev/tty`` do a-Shell dá EBADF) não
     derruba o login -- o próximo candidato assume. Sem terminal ou
-    sem ``termios`` (Windows), cai para o ``getpass`` recusando
-    colagem visível: ele avisa com ``GetPassWarning`` quando não
-    consegue desligar o eco e aceita mesmo assim -- aqui isso vira
-    erro claro, e OSError cru do terminal também.
+    sem ``termios`` (Windows), cai para o ``getpass``: ele avisa com
+    ``GetPassWarning`` quando não consegue desligar o eco -- aqui
+    isso, e OSError cru do terminal também, degradam para a leitura
+    visível avisada (``_ler_visivel``) em vez de recusar a colagem
+    e deixar o login impossível.
     """
     try:
         import termios  # noqa: F401
@@ -272,19 +339,8 @@ def oculto_padrao(prompt: str) -> str:
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
             return getpass.getpass(prompt)
-        except getpass.GetPassWarning as exc:
-            raise AuthError(
-                "este terminal não consegue ocultar a colagem, então nada "
-                "foi pedido para não expor o segredo na tela. Rode num "
-                "terminal interativo ou use a alternativa: "
-                "amdl login --arquivo cookies.txt"
-            ) from exc
-        except OSError as exc:
-            raise AuthError(
-                "este terminal não aceitou a leitura oculta da colagem, "
-                "então nada foi guardado. Rode num terminal interativo "
-                "ou use a alternativa: amdl login --arquivo cookies.txt"
-            ) from exc
+        except (getpass.GetPassWarning, OSError):
+            return _ler_visivel(prompt)
 
 
 def instrucoes_cookie(regiao: str = "com.br") -> list[str]:

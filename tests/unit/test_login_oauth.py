@@ -250,8 +250,9 @@ def test_assistente_segue_sem_login_se_oauth_recusado(pasta_config, capsys):
     assert "Seguindo sem login" in capsys.readouterr().out
 
 
-def test_colagem_recusa_terminal_com_eco(monkeypatch):
+def test_colagem_sem_ocultar_degrada_visivel_avisando(monkeypatch):
     import getpass
+    import io
     import warnings
 
     def getpass_com_eco(prompt=""):
@@ -259,10 +260,15 @@ def test_colagem_recusa_terminal_com_eco(monkeypatch):
         return "segredo"
 
     # Sem terminal POSIX, cai para o getpass — que aqui não oculta.
+    # Em vez de recusar e deixar o login impossível, degrada para a
+    # leitura visível avisando antes na tela.
     monkeypatch.setattr(login_mod, "_candidatos_tty", lambda: [])
     monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_com_eco)
-    with pytest.raises(AuthError, match="não consegue ocultar"):
-        login_mod.oculto_padrao("Cole:\n- ")
+    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO("colado-visivel\n"))
+    tela = io.StringIO()
+    monkeypatch.setattr(login_mod.sys, "stderr", tela)
+    assert login_mod.oculto_padrao("Cole:\n- ") == "colado-visivel"
+    assert "aparecer na tela" in tela.getvalue()
 
 
 def test_renovacao_nao_sobrescreve_login_mais_recente(pasta_config):

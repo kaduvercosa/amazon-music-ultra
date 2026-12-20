@@ -45,7 +45,17 @@ para o a-Shell).
   `/dev/tty` abriu mas `tcgetattr` deu `[Errno 9] Bad file
   descriptor` após confirmar a região; descritor que recusa
   termios passa ao próximo e nenhum Errno cru chega à tela.
-  Confirmação dessa correção no a-Shell real: pendente.
+  Diagnóstico no fonte do a-Shell (2026-12-20): sem PTY, stdin é
+  pipe somente leitura com isatty virtual, termios simulado
+  (tcgetattr liga modo interativo sem eco, tcsetattr no-op) e a
+  colagem chega numa rajada só nos dois teclados; o leitor escrevia
+  prompt/pontinhos no fd de leitura, falhava e descartava o stdin
+  antes de qualquer byte -- "não aceita colar". Prompt/pontinhos
+  agora vão ao stderr (`_mostrar`), nunca ao fd de leitura; sem
+  caminho oculto, degrada para leitura visível avisando na tela
+  (`_ler_visivel`) em vez de recusar. Regressão simulando o
+  a-Shell em `tests/unit/test_colagem_url.py`. Confirmação no
+  a-Shell real: pendente.
 - `accent_color` nomeado/inválido: ponte local
   (`configuracao/accent.py`, igual à do tidal) até o ultra-core
   publicar a correção de raiz -- nome básico EN/pt-BR aplicado,
@@ -85,3 +95,4 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
 - 2026-12-20: login OAuth de aparelho como principal (queixa: cookie manual sem saber como pegar; referência amzdl).
 - 2026-12-20: colagem da URL final em modo cru (queixa: colar no terminal do a-Shell sempre bugava; preferência dele: URL mesmo, programa pega o código).
 - 2026-12-20: login sem Errno 9 no a-Shell (stdin antes do /dev/tty, fallback entre candidatos) + ponte local do accent_color igual aos irmãos (queixas no aparelho real: `[Errno 9] Bad file descriptor` após a região; `accent_color = red` bloqueando login e config set).
+- 2026-12-20: colagem aceita no a-Shell (prompt/pontinhos no stderr, nunca no fd de leitura; degradação visível avisada sem caminho oculto) -- queixa no aparelho real: colar a URL não era aceito em nenhum teclado.
