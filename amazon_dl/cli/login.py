@@ -127,6 +127,9 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
                             break
                         indice += fim + 1
                         continue
+                    # Esc + tecla é atalho (Alt+letra): consome os dois,
+                    # para a letra do atalho não entrar no texto colado.
+                    indice += 1
                     continue
                 if char in ("\r", "\n"):
                     # Dentro da colagem sinalizada, quebra é do texto

@@ -135,6 +135,11 @@ def test_setas_nao_inserem_letras():
     assert texto == "abcde"
 
 
+def test_atalho_alt_letra_nao_entra_na_url():
+    texto, _ = _colar([b"\x1bb" + URL_LONGA_FALSA.encode() + b"\r"])
+    assert texto == URL_LONGA_FALSA
+
+
 def test_backspace_corrige_e_enter_conclui():
     texto, _ = _colar([b"abc\x7f\x7fd\r"])
     assert texto == "ad"
