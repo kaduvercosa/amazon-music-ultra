@@ -8,9 +8,9 @@ conta e renova o acesso sozinho. **Ele nunca pede nem usa sua senha**
 — senha e código de verificação (2FA) ficam só no navegador.
 
 > Estado honesto: esse é o fluxo interno do app mobile, não um fluxo
-> público para terceiros, e ainda não foi verificado contra a conta
-> real. Se a Amazon recusar, o programa nomeia o passo e oferece a
-> alternativa por cookie na hora.
+> público para terceiros. Ele já foi confirmado na conta/aparelho
+> real do dono (2026-12-20). Se a Amazon recusar, o programa nomeia o
+> passo e oferece a alternativa por cookie na hora.
 
 ## O caminho curto (OAuth)
 
@@ -47,6 +47,14 @@ login guardado, ele mostra o estado e pergunta se mantém ou troca.
 Erros comuns que o programa detecta e nomeia: colar texto que não é
 URL, colar a URL da página de login em vez da final, ou URL sem o
 código de autorização (copiada cortada antes do `?`).
+
+## Depois do login: o download pede o .wvd
+
+Login não basta para baixar: o stream é protegido por Widevine e o
+download usa o seu CDM (`.wvd`) como extra opcional. Passo a passo e
+segurança em [WIDEVINE.md](WIDEVINE.md). Login só por cookie também
+não baixa (a API mobile exige o aparelho registrado no OAuth) — ele
+serve para estado/diagnóstico; para baixar, rode o login OAuth.
 
 ## Alternativa: cookie da sessão do navegador
 

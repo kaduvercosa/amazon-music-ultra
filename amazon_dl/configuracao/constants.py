@@ -5,18 +5,18 @@
 # ==============================================================================
 #
 # Qualidade: número -> tier pedido.
-#   0 SD       = AAC (taxa por faixa)
+#   0 SD       = Opus (taxa por faixa, segundo o manifesto)
 #   1 HD       = FLAC 16-bit/44,1 kHz (lossless)
 #   2 ULTRA_HD = FLAC 24-bit, taxa por faixa
 # O rótulo do tier NUNCA promete a taxa do conteúdo: a qualidade real é
 # por faixa e só manifesto/arquivo dizem (regra "qualidade real em tudo").
-# Os nomes SD/HD/Ultra HD são os nomes públicos dos tiers do Amazon
-# Music; o valor exato que a API interna espera NÃO foi verificado na
-# conta real e não é inventado aqui (ver api/cliente.py).
+# Os nomes SD/HD/Ultra HD são os tiers do manifesto DASH
+# (amz-music:trackType = SD/HD/UHD, desenho da referência amzdl); a
+# seleção da representação mora em downloads/manifesto.py.
 QUALITY_MAP = {0: "SD", 1: "HD", 2: "ULTRA_HD"}
 QUALITY_BY_NAME = {v: k for k, v in QUALITY_MAP.items()}
 QUALITY_LABELS = {
-    0: "AAC, taxa por faixa",
+    0: "Opus, taxa por faixa",
     1: "FLAC 16-bit/44,1 kHz",
     2: "FLAC 24-bit, taxa por faixa",
 }

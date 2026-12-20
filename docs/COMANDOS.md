@@ -47,10 +47,14 @@ Apaga a sessão guardada neste aparelho (pede confirmação no terminal).
 
 ### `dl <url|asin> [...] [@lista.txt] [flags]`
 
-Baixa faixa, álbum, playlist ou artista. Aceita vários alvos e
-`@arquivo` com um alvo por linha. Cabeçalho em painel com ASIN,
-qualidade pedida, destino (pasta base) e modo paralelo. Sem login,
-erro claro mandando rodar `amdl login`.
+Baixa faixa, álbum, playlist ou artista (artista: álbuns achados na
+busca pelo nome). Aceita vários alvos e `@arquivo` com um alvo por
+linha. Cabeçalho em painel com ASIN, qualidade pedida, destino (pasta
+base) e modo paralelo; resumo final com a qualidade real entregue por
+faixa e pasta com a etiqueta real (`[FLAC 24／96]`). Exige login OAuth
+e o CDM Widevine configurado (`docs/WIDEVINE.md`); sem login ou sem
+CDM, erro claro nomeando o que falta. `--dry-run` com login consulta
+catálogo/manifesto e mostra o plano sem baixar nem gravar.
 
 Flags comuns de download (também em `search`, `lucky`, `sync-*`,
 `fila baixar`): `-d/--directory`, `-q/--quality {0,1,2}` (SD/HD/Ultra
@@ -66,7 +70,8 @@ Só no `dl`: `--tag-only`, `--no-sentinel`.
 
 ### `search <termo> [-t track|album|artist|playlist] [-n N]`
 
-Busca no catálogo (aliases `i`, `interactive`, `fun`).
+Busca no catálogo assinado e lista ASIN + título/artista em painel
+(aliases `i`, `interactive`, `fun`).
 
 ### `lucky <termo> [-t tipo] [-n N]`
 
@@ -74,22 +79,26 @@ Baixa o primeiro resultado da busca.
 
 ### `sync-playlist <url> [-y] [--every MIN]` · `sync-favorites`
 
-Sincroniza playlist/favoritos com a biblioteca (aliases `sp`/`sf`).
+`sync-playlist` baixa a playlist pulando o que já existe (aliases
+`sp`/`sf`). `sync-favorites`/`watch` não têm endpoint verificado na
+referência e degradam com erro claro, sem inventar.
 
 ### `import-playlist <arquivo> [-n nome] [--auto] [--dry-run]`
 
-Importa lista TXT/CSV/JSON. `--dry-run` confere os itens sem baixar;
-casar com o catálogo depende de busca verificada na conta real.
+Importa lista TXT/CSV/JSON: itens com ASIN/URL baixam direto; com
+`--auto`, item em texto casa pelo primeiro resultado da busca de
+faixas. `--dry-run` confere os itens sem baixar.
 
 ### `export-playlist <url|pasta> -o arquivo [--force]`
 
-Exporta manifesto Ultra Playlist. Pasta local exporta de verdade;
-URL depende do catálogo verificado.
+Exporta manifesto Ultra Playlist (JSON com ASIN/título/artista/álbum
+por faixa), de pasta local ou da playlist da conta.
 
 ### `artists` · `watch` · `retry [pasta]`
 
-Artistas da biblioteca, acompanhar novidades, retomar incompletos
-(lê os `.missing.txt`).
+Artistas da biblioteca; `retry` lê os `.missing.txt` e, com login,
+retoma os ASINs pendentes pelo download normal. `watch` degrada
+claro (sem endpoint verificado).
 
 ### `fila adicionar <url> [...]` · `listar` · `repetir` · `limpar [--falhados]` · `baixar`
 
@@ -105,9 +114,9 @@ onde faz sentido e `--json` para saída de máquina.
   `--continuous-track-numbers`, `--tags-only/--covers-only/--both`,
   `--force-covers`, `--limit`, `--max-workers`. Nunca apaga valor
   existente com vazio.
-- `lyrics` — letras retroativas: grava `.lrc` da letra embutida
-  (FLAC/MP3 USLT/M4A ©lyr); `--force`, `--provedor`, `--refazer-pausas`,
-  `--limit`.
+- `lyrics` — letras retroativas: grava `.lrc` da letra embutida e,
+  com login, busca na conta pelo `AMAZON_ASIN` da tag o que faltar;
+  `--force`, `--provedor`, `--refazer-pausas`, `--limit`.
 - `duplicates` (`dups`) — duplicatas por conteúdo; `--por-isrc`, `--json`.
 - `cleanup` (`clean`) — simula por padrão; `--apagar` remove sobras de
   download e pastas vazias; `--idade HORAS` só as mais velhas.

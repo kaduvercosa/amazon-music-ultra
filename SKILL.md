@@ -21,13 +21,26 @@ para o a-Shell).
 
 ## 2. Estado e pendências de validação
 
-- Validado offline: CLI/home/config/doctor, ASIN, settings com
-  normalização iOS, pool (ordem/falha isolada/dry-run), tags, manifesto
-  DASH genérico, degradação Widevine/login.
-- NÃO verificado (não inventar): endpoints internos de
-  catálogo/busca/manifesto/sessão, campos reais, codec/taxa do stream,
-  descriptografia Widevine e suporte no iPhone/a-Shell. Cada caminho
-  degrada com `NaoVerificadoError`/`WidevineIndisponivelError` claro.
+- Login OAuth confirmado na conta/aparelho real (2026-12-20): sessão
+  guardada, cabeçalho do álbum com ASIN/qualidade/destino/modo e
+  dry-run sem gravar. O download parava na validação pendente.
+- Download igual ao amzdl (2026-12-20): `api/cliente.py` (API mobile
+  assinada: muse/lookup, playlists, textsearch, dmls manifesto/licença,
+  xray letras, stratus authorizeDevice -> customer_id persistido),
+  `api/assinatura.py` (ADP RSA puro, PEM PKCS#1/PKCS#8/DER),
+  `api/regioes.py`, `downloads/manifesto.py` (tier/bitDepth/PSSH web,
+  seleção real com fallback), `downloads/widevine.py` (chave via
+  pywidevine + .wvd do usuário, extra opcional, nenhum CDM embutido),
+  `downloads/cenc.py` + `downloads/aes.py` + `downloads/mp4.py`
+  (CENC/AES-CTR puro, subamostras, cbcs recusado), `downloads/remux.py`
+  (FLAC dfLa, Opus/Ogg, MP4 achatado, AC-4), `letras/amazon.py`,
+  tags FLAC/Opus/MP4 com capa/letra, pool/resumo/sentinela no visual
+  dos irmãos. Validado offline com transporte falso, fMP4 sintético
+  cifrado e chave RSA falsa.
+- NÃO verificado ainda (não inventar): download de ponta a ponta na
+  conta real com o .wvd do dono (catálogo/manifesto/licença/CENC no
+  aparelho), busca/playlist/artista na conta real, espacial. Sem
+  endpoint verificado: sync-favorites/watch degradam claro.
 - Repositório `kaduvercosa/amazon-music-ultra` na branch `master`
   (padrão), workflows colados por Eduardo e rodando. Pending publisher
   do PyPI continua manual dele, como nos irmãos; nada publicado ainda.
@@ -95,4 +108,5 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
 - 2026-12-20: login OAuth de aparelho como principal (queixa: cookie manual sem saber como pegar; referência amzdl).
 - 2026-12-20: colagem da URL final em modo cru (queixa: colar no terminal do a-Shell sempre bugava; preferência dele: URL mesmo, programa pega o código).
 - 2026-12-20: login sem Errno 9 no a-Shell (stdin antes do /dev/tty, fallback entre candidatos) + ponte local do accent_color igual aos irmãos (queixas no aparelho real: `[Errno 9] Bad file descriptor` após a região; `accent_color = red` bloqueando login e config set).
-- 2026-12-20: colagem aceita no a-Shell (prompt/pontinhos no stderr, nunca no fd de leitura; degradação visível avisada sem caminho oculto) -- queixa no aparelho real: colar a URL não era aceito em nenhum teclado.
+- 2026-12-20: colagem aceita no a-Shell (prompt/pontinhos no stderr, nunca no fd de leitura; degradação visível avisada sem caminho oculto) -- queixa no aparelho real: colar a URL não era aceito em nenhum teclado. Login confirmado no aparelho real na sequência.
+- 2026-12-20: download igual ao amzdl (metadados/manifesto assinados, PSSH, chave Widevine com .wvd do usuário, CENC/remux puros, tags/capa/.lrc, pool/visual/qualidade real, docs/WIDEVINE.md); search/lucky/sync-playlist/export/import/retry/letra pela conta reais. Pendente: validação na conta real com o .wvd do dono.

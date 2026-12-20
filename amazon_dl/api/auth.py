@@ -10,8 +10,10 @@ atômica).
 Valida de verdade, offline: formato do cabeçalho colado (com/sem
 ``Cookie:``, aspas, espaços), arquivo ``cookies.txt`` Netscape filtrando
 só domínios amazon.* e recusando vencido, e presença de nomes de cookie
-de sessão conhecidos (detectar colagem errada). NÃO inventa endpoint de
-validação: sem endpoint verificado, ``validar`` degrada com erro claro.
+de sessão conhecidos (detectar colagem errada). A validação contra a conta é a própria chamada assinada de
+metadados/manifesto (``amazon_dl.api.cliente``): ``validar`` só confere
+que há sessão guardada; erro de conta aparece na primeira chamada, com
+o código que a Amazon devolver.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ import time
 from dataclasses import dataclass, field
 
 from amazon_dl.configuracao.settings import NOME_CREDENCIAIS, pasta_config_padrao
-from amazon_dl.nucleo.exceptions import AuthError, NaoVerificadoError
+from amazon_dl.nucleo.exceptions import AuthError
 
 REGIOES: dict[str, str] = {
     "com.br": "Brasil (music.amazon.com.br)",
@@ -61,6 +63,9 @@ class Sessao:
     adp_token: str = ""
     device_private_key: str = ""
     cliente_nome: str = ""
+    # Preenchido na primeira autorização do aparelho (authorizeDevice);
+    # sessão guardada antes disso simplesmente não tem o campo.
+    customer_id: str = ""
 
     @property
     def tem_cookie_de_sessao(self) -> bool:
@@ -203,6 +208,7 @@ def salvar_sessao(sessao: Sessao, pasta: str | None = None) -> str:
         "adp_token": sessao.adp_token,
         "device_private_key": sessao.device_private_key,
         "cliente_nome": sessao.cliente_nome,
+        "customer_id": sessao.customer_id,
         "guardado_em": int(time.time()),
     }
     fd, temporario = tempfile.mkstemp(dir=pasta_destino, prefix=".credentials-", suffix=".tmp")
@@ -260,6 +266,7 @@ def carregar_sessao(pasta: str | None = None) -> Sessao:
         adp_token=str(dados.get("adp_token", "")),
         device_private_key=str(dados.get("device_private_key", "")),
         cliente_nome=str(dados.get("cliente_nome", "")),
+        customer_id=str(dados.get("customer_id", "")),
     )
 
 
@@ -303,7 +310,5 @@ def validar(pasta: str | None = None) -> None:
             "sem login: rode `amdl login` e siga o passo a passo "
             "(abre a URL de login no navegador e cola a URL final)"
         )
-    raise NaoVerificadoError(
-        "sessão guardada, mas a validação contra a conta real ainda é "
-        "pendente: endpoint de sessão do Amazon Music não verificado"
-    )
+    # Há sessão: quem valida contra a conta é a chamada assinada do
+    # cliente (metadados/manifesto), não um endpoint inventado aqui.

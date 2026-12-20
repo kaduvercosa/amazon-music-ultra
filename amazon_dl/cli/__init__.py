@@ -1,16 +1,20 @@
 """CLI do amazon-music-ultra: mesmos comandos/modos dos irmãos.
 
 Superfície igual à do tidal/qobuz; só diverge o que a plataforma impõe
-(login OAuth de aparelho, ASIN, Widevine). Comando que depende de
-endpoint não verificado degrada com erro claro e código 1, sem traceback
-e sem simular sucesso; modo local executa de verdade. Ctrl+C/EOF limpos
-com saída 130, erro de uso com saída 2 em pt-BR. Primeira execução
-interativa (sem config.ini) e ``config reset``/``-r`` abrem o assistente.
+(login OAuth de aparelho, ASIN, Widevine). Download pelo desenho amzdl:
+metadados/manifesto assinados, chave do .wvd do usuário, CENC e remux
+em Python puro, pool e visual dos irmãos, qualidade real por faixa.
+Modo sem endpoint verificado (favoritos/watch) degrada com erro claro
+e código 1, sem traceback e sem simular sucesso; modo local executa de
+verdade. Ctrl+C/EOF limpos com saída 130, erro de uso com saída 2 em
+pt-BR. Primeira execução interativa (sem config.ini) e
+``config reset``/``-r`` abrem o assistente.
 """
 
 from __future__ import annotations
 
 import argparse
+import asyncio
 import csv
 import json
 import os
@@ -20,7 +24,7 @@ import time
 
 from amazon_dl import __version__
 from amazon_dl.api import auth, oauth
-from amazon_dl.api.asin import parse_referencia
+from amazon_dl.api.asin import Referencia, eh_asin, parse_referencia
 from amazon_dl.api.cliente import ClienteAmazon
 from amazon_dl.biblioteca.local import (
     artistas,
@@ -40,7 +44,15 @@ from amazon_dl.cli import login as login_mod
 from amazon_dl.configuracao import settings as settings_mod
 from amazon_dl.configuracao.constants import QUALITY_LABELS, QUALITY_NAMES
 from amazon_dl.downloads import widevine
-from amazon_dl.downloads.downloader import verificar_espaco
+from amazon_dl.downloads.downloader import (
+    ResultadoItem,
+    baixar_plano,
+    gravar_capa_e_sentinela,
+    nome_arquivo,
+    planejar_album,
+    planejar_playlist,
+    verificar_espaco,
+)
 from amazon_dl.letras.retroativo import sem_lrc
 from amazon_dl.nucleo.exceptions import AmazonUltraError
 from amazon_dl.ui.apresentacao import apresentacao
@@ -307,8 +319,11 @@ def _settings(args: argparse.Namespace) -> settings_mod.Settings:
 def _cliente(args: argparse.Namespace, settings: settings_mod.Settings) -> ClienteAmazon:
     # Uso autenticado: OAuth vencido renova e grava antes de usar.
     sessao = oauth.garantir_sessao(_pasta_perfil(args))
-    return ClienteAmazon(cookie=sessao.cookie, region=settings.region)
-
+    if not sessao.regiao and settings.region:
+        sessao.regiao = settings.region
+    return ClienteAmazon(
+        sessao, pasta_perfil=_pasta_perfil(args), proxy=settings.proxy
+    )
 
 def _aplicar_flags(args: argparse.Namespace, settings: settings_mod.Settings) -> None:
     if getattr(args, "directory", ""):
@@ -358,11 +373,281 @@ def _expandir_alvos(alvos: list[str]) -> list[str]:
     return saida
 
 
+def _indice_faixa(resultado: ResultadoItem, total: int) -> str:
+    faixa = resultado.faixa
+    if (faixa.total_discos or 1) > 1:
+        return f"[{faixa.disco or 1}.{faixa.numero or 0:02d}]"
+    return f"[{faixa.numero or 0:02d}/{total:02d}]"
+
+
+def _resumo_lote(
+    ap: object,
+    titulo: str,
+    subtitulo: str,
+    pasta: str,
+    resultados: list[ResultadoItem],
+    *,
+    dry_run: bool = False,
+) -> None:
+    baixadas = [r for r in resultados if r.caminho and not r.pulada and not r.erro]
+    puladas = [r for r in resultados if r.pulada and not r.erro]
+    falhas = [r for r in resultados if r.erro]
+    contagem: dict[str, int] = {}
+    for resultado in baixadas + puladas:
+        if resultado.qualidade_real:
+            contagem[resultado.qualidade_real] = contagem.get(resultado.qualidade_real, 0) + 1
+    qualidade = " · ".join(
+        f"{nome} ×{total}" if total > 1 else nome
+        for nome, total in sorted(contagem.items())
+    )
+    itens = []
+    for resultado in resultados:
+        if resultado.erro:
+            status, detalhe = "falha", resultado.erro
+        elif resultado.pulada:
+            status = "dry-run" if dry_run else "existente"
+            detalhe = resultado.qualidade_real
+        else:
+            status, detalhe = "baixada", resultado.qualidade_real
+        itens.append(
+            (
+                resultado.faixa.titulo or resultado.faixa.asin,
+                status,
+                _indice_faixa(resultado, len(resultados)),
+                detalhe,
+            )
+        )
+    print(
+        "\n".join(
+            ap.resumo_download(  # type: ignore[attr-defined]
+                titulo,
+                subtitulo=subtitulo,
+                pares=[
+                    ("Destino", pasta),
+                    ("Baixadas", str(len(baixadas))),
+                    ("Existentes", str(len(puladas))),
+                    ("Falhas", str(len(falhas))),
+                ],
+                itens=itens,
+                qualidade=qualidade,
+            )
+        )
+    )
+
+
+def _capa_do_lote(cliente: ClienteAmazon, url: str, settings: settings_mod.Settings) -> bytes | None:
+    if not url or not (settings.embed_art or settings.save_cover_file):
+        return None
+    try:
+        return cliente.baixar_capa(url)
+    except Exception:
+        return None  # capa é extra: nunca derruba o download
+
+
+def _executar_plano(
+    args: argparse.Namespace,
+    settings: settings_mod.Settings,
+    cliente: ClienteAmazon,
+    plano: object,
+    *,
+    titulo: str,
+    subtitulo: str,
+    capa_url: str = "",
+    playlist: bool = False,
+) -> int:
+    ap = apresentacao(settings.accent_color)
+    dry_run = bool(getattr(args, "dry_run", False))
+    capa = None if dry_run else _capa_do_lote(cliente, capa_url, settings)
+    total = len(plano.faixas)  # type: ignore[attr-defined]
+
+    def progresso(resultado: ResultadoItem) -> None:
+        indice = _indice_faixa(resultado, total)
+        nome = resultado.faixa.titulo or resultado.faixa.asin
+        if resultado.erro:
+            print(f"{indice} {nome} — falha: {resultado.erro}")
+        elif resultado.pulada:
+            print(f"{indice} {nome} — {'dry-run' if dry_run else 'já existe'}"
+                  + (f" ({resultado.qualidade_real})" if resultado.qualidade_real else ""))
+        else:
+            print(f"{indice} {nome} — {resultado.qualidade_real}")
+
+    resultados = asyncio.run(
+        baixar_plano(
+            settings, cliente, plano, capa=capa, dry_run=dry_run, progresso=progresso  # type: ignore[arg-type]
+        )
+    )
+    if not dry_run:
+        gravar_capa_e_sentinela(
+            settings,
+            plano,  # type: ignore[arg-type]
+            resultados,
+            capa,
+            sentinela=not getattr(args, "no_sentinel", False),
+        )
+        if playlist and not getattr(args, "no_m3u", False):
+            _gravar_m3u(plano, resultados)
+        _eventos_e_hooks(args, settings, plano, resultados)
+    _resumo_lote(ap, titulo, subtitulo, plano.pasta, resultados, dry_run=dry_run)  # type: ignore[attr-defined]
+    return 1 if any(r.erro for r in resultados) else 0
+
+
+def _gravar_m3u(plano: object, resultados: list[ResultadoItem]) -> None:
+    linhas = ["#EXTM3U"]
+    for resultado in resultados:
+        if resultado.caminho and not resultado.erro:
+            linhas.append(os.path.basename(resultado.caminho))
+    if len(linhas) > 1:
+        try:
+            os.makedirs(plano.pasta, exist_ok=True)  # type: ignore[attr-defined]
+            with open(
+                os.path.join(plano.pasta, "playlist.m3u"), "w", encoding="utf-8"  # type: ignore[attr-defined]
+            ) as fh:
+                fh.write("\n".join(linhas) + "\n")
+        except OSError:
+            pass
+
+
+def _eventos_e_hooks(
+    args: argparse.Namespace,
+    settings: settings_mod.Settings,
+    plano: object,
+    resultados: list[ResultadoItem],
+) -> None:
+    arquivo_eventos = getattr(args, "events", "") or settings.events_file
+    if arquivo_eventos:
+        try:
+            with open(os.path.expanduser(arquivo_eventos), "a", encoding="utf-8") as fh:
+                for resultado in resultados:
+                    fh.write(
+                        json.dumps(
+                            {
+                                "asin": resultado.faixa.asin,
+                                "titulo": resultado.faixa.titulo,
+                                "caminho": resultado.caminho,
+                                "qualidade_real": resultado.qualidade_real,
+                                "erro": resultado.erro,
+                                "pulada": resultado.pulada,
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+        except OSError:
+            pass
+    import subprocess
+
+    falhas = any(r.erro for r in resultados)
+    for comando in (
+        settings.on_error if falhas else settings.on_complete,
+        settings.on_finish,
+    ):
+        if comando:
+            try:
+                subprocess.run(
+                    comando,
+                    shell=True,
+                    timeout=settings.hook_timeout,
+                    env={**os.environ, "AMDL_PASTA": plano.pasta},  # type: ignore[attr-defined]
+                    check=False,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+
+def _baixar_ref(
+    args: argparse.Namespace,
+    settings: settings_mod.Settings,
+    cliente: ClienteAmazon,
+    ref: Referencia,
+) -> int:
+    if ref.tipo == "artist":
+        return _baixar_artista(args, settings, cliente, ref)
+    if ref.tipo == "playlist":
+        playlist = cliente.playlist(ref.asin)
+        if getattr(args, "playlist_as_albums", False):
+            albuns = sorted({f.album_asin for f in playlist.faixas if f.album_asin})
+            codigo = 0
+            for album_asin in albuns:
+                codigo |= _baixar_ref(
+                    args, settings, cliente, Referencia(tipo="album", asin=album_asin)
+                )
+            return codigo
+        plano = planejar_playlist(settings, cliente, playlist.titulo, playlist.faixas)
+        return _executar_plano(
+            args, settings, cliente, plano,
+            titulo="Playlist", subtitulo=playlist.titulo,
+            capa_url=playlist.capa_url, playlist=True,
+        )
+    if ref.tipo == "track" or ref.track_asin:
+        faixa = cliente.faixa(ref.track_asin or ref.asin)
+        plano = planejar_album(settings, cliente, [faixa])
+        return _executar_plano(
+            args, settings, cliente, plano,
+            titulo="Faixa", subtitulo=f"{faixa.artista} — {faixa.titulo}",
+            capa_url=faixa.capa_url,
+        )
+    if ref.tipo == "album":
+        album = cliente.album(ref.asin)
+        if not album.faixas:
+            raise AmazonUltraError(f"álbum {ref.asin} sem faixas na resposta da Amazon")
+        plano = planejar_album(settings, cliente, album.faixas)
+        return _executar_plano(
+            args, settings, cliente, plano,
+            titulo="Álbum", subtitulo=f"{album.artista} — {album.titulo}",
+            capa_url=album.capa_url,
+        )
+    # ASIN pelado: o catálogo diz o tipo, sem chutar.
+    resposta = cliente.metadados([ref.asin])
+    for chave, tipo in (
+        ("albumList", "album"), ("albumsList", "album"),
+        ("trackList", "track"), ("tracksList", "track"),
+        ("artistList", "artist"), ("artistsList", "artist"),
+    ):
+        if resposta.get(chave):
+            return _baixar_ref(
+                args, settings, cliente, Referencia(tipo=tipo, asin=ref.asin)
+            )
+    raise AmazonUltraError(f"ASIN {ref.asin} não encontrado no catálogo da conta")
+
+
+def _baixar_artista(
+    args: argparse.Namespace,
+    settings: settings_mod.Settings,
+    cliente: ClienteAmazon,
+    ref: Referencia,
+) -> int:
+    bruto = cliente.artista(ref.asin)
+    nome = str(bruto.get("name") or bruto.get("title") or "")
+    if not nome:
+        raise AmazonUltraError(
+            f"artista {ref.asin}: catálogo não devolveu o nome; "
+            "baixe os álbuns pela URL de cada um"
+        )
+    resultados = cliente.buscar(nome, "album", 50)
+    albuns = [r for r in resultados if not r.artista or r.artista == nome] or resultados
+    if not albuns:
+        raise AmazonUltraError(f"nenhum álbum de {nome} encontrado na busca")
+    print(f"Artista: {nome} — {len(albuns)} álbum(ns) na busca")
+    codigo = 0
+    for resultado in albuns:
+        codigo |= _baixar_ref(
+            args, settings, cliente, Referencia(tipo="album", asin=resultado.asin)
+        )
+    return codigo
+
+
 def _cmd_dl(args: argparse.Namespace, alvos: list[str] | None = None) -> int:
     settings = _settings(args)
     _aplicar_flags(args, settings)
     alvos = _expandir_alvos(alvos if alvos is not None else args.alvos)
     ap = apresentacao(settings.accent_color)
+    dry_run = bool(getattr(args, "dry_run", False))
+    if not dry_run and not auth.tem_login(_pasta_perfil(args)):
+        raise AmazonUltraError(
+            "sem login: rode `amdl login` (passo a passo guiado) antes de baixar"
+        )
+    cliente = _cliente(args, settings)
+    codigo = 0
     for alvo in alvos:
         ref = parse_referencia(alvo)
         print(
@@ -383,25 +668,134 @@ def _cmd_dl(args: argparse.Namespace, alvos: list[str] | None = None) -> int:
         aviso = verificar_espaco(settings)
         if aviso:
             print(f"Espaço livre: {aviso}")
-        if getattr(args, "dry_run", False):
-            print(f"[dry-run] {ref.tipo} {ref.asin}: nada será baixado nem gravado")
+        if dry_run and not auth.tem_login(_pasta_perfil(args)):
+            print(f"[dry-run] {ref.tipo} {ref.asin}: nada será baixado nem gravado "
+                  "(sem login, sem consultar o catálogo)")
             continue
-        if not auth.tem_login(_pasta_perfil(args)):
-            raise AmazonUltraError(
-                "sem login: rode `amdl login` (passo a passo guiado) antes de baixar"
-            )
-        auth.validar(_pasta_perfil(args))
-        widevine.exigir(settings.widevine_cdm)
-        cliente = _cliente(args, settings)
-        if ref.tipo == "album":
-            cliente.album(ref)
-        elif ref.tipo == "playlist":
-            cliente.playlist(ref)
-        elif ref.tipo == "artist":
-            cliente.buscar(ref.asin, "artist")
-        else:
-            cliente.faixa(ref)
+        if not dry_run and not getattr(args, "tag_only", False):
+            widevine.exigir(settings.widevine_cdm)
+        try:
+            if getattr(args, "tag_only", False):
+                codigo |= _retag_ref(args, settings, cliente, ref)
+            else:
+                codigo |= _baixar_ref(args, settings, cliente, ref)
+        except AmazonUltraError as exc:
+            print(f"[!] {exc}", file=sys.stderr)
+            codigo = 1
+    return codigo
+
+
+def _retag_ref(
+    args: argparse.Namespace,
+    settings: settings_mod.Settings,
+    cliente: ClienteAmazon,
+    ref: Referencia,
+) -> int:
+    """--tag-only: metadados do catálogo nas tags do que já está no disco."""
+    from amazon_dl.tags import escrita as tags_escrita
+
+    if ref.tipo == "playlist":
+        faixas = cliente.playlist(ref.asin).faixas
+    elif ref.tipo == "track" or ref.track_asin:
+        faixas = [cliente.faixa(ref.track_asin or ref.asin)]
+    else:
+        faixas = cliente.album(ref.asin).faixas
+    plano = planejar_album(settings, cliente, faixas)
+    alterados = 0
+    for faixa in faixas:
+        nome = nome_arquivo(settings, faixa)
+        for extensao in (".flac", ".opus", ".m4a", ".mp4"):
+            caminho = os.path.join(plano.pasta, nome + extensao)
+            if os.path.isfile(caminho):
+                rep = plano.representacoes.get(faixa.asin)
+                if tags_escrita.gravar(
+                    caminho, faixa, multi=settings.multi_value_tags,
+                    qualidade_real=rep.rotulo_qualidade() if rep else "",
+                ):
+                    alterados += 1
+                break
+    print(f"tag-only: {alterados} arquivo(s) retagado(s) em {plano.pasta}")
     return 0
+
+
+
+def _cmd_search(args: argparse.Namespace) -> int:
+    if not auth.tem_login(_pasta_perfil(args)):
+        raise AmazonUltraError("sem login: rode `amdl login` antes de buscar")
+    settings = _settings(args)
+    _aplicar_flags(args, settings)
+    termo = " ".join(args.termo)
+    resultados = _cliente(args, settings).buscar(termo, args.tipo, args.limite)
+    ap = apresentacao(settings.accent_color)
+    if not resultados:
+        print(f"search: nada encontrado para {termo!r} ({args.tipo})")
+        return 1
+    pares = [
+        (resultado.asin, resultado.titulo + (f" — {resultado.artista}" if resultado.artista else ""))
+        for resultado in resultados
+    ]
+    print("\n".join(ap.painel(f"Busca: {termo} ({args.tipo})", pares=pares,
+                              linhas=["Baixar: amdl dl <ASIN>"])))
+    return 0
+
+
+def _cmd_lucky(args: argparse.Namespace) -> int:
+    if not auth.tem_login(_pasta_perfil(args)):
+        raise AmazonUltraError("sem login: rode `amdl login` antes de usar lucky")
+    settings = _settings(args)
+    _aplicar_flags(args, settings)
+    termo = " ".join(args.termo)
+    tipo = getattr(args, "type", "track")
+    resultados = _cliente(args, settings).buscar(termo, tipo, max(args.number, 1))
+    if len(resultados) < args.number:
+        raise AmazonUltraError(f"lucky: nada encontrado para {termo!r} ({tipo})")
+    escolhido = resultados[args.number - 1]
+    print(f"lucky: {escolhido.titulo}"
+          + (f" — {escolhido.artista}" if escolhido.artista else "")
+          + f" ({escolhido.asin})")
+    ref = Referencia(tipo=tipo, asin=escolhido.asin)
+    cliente = _cliente(args, settings)
+    if not getattr(args, "dry_run", False):
+        widevine.exigir(settings.widevine_cdm)
+    return _baixar_ref(args, settings, cliente, ref)
+
+
+def _letras_da_conta(
+    args: argparse.Namespace, settings: settings_mod.Settings, caminhos: list[str]
+) -> int:
+    """Letra retroativa pela conta, casando pelo AMAZON_ASIN da tag."""
+    if not auth.tem_login(_pasta_perfil(args)):
+        return 0
+    from mutagen import File as MutagenFile
+
+    from amazon_dl.letras.amazon import parse_letra
+
+    cliente = _cliente(args, settings)
+    gravados = 0
+    for caminho in caminhos:
+        try:
+            audio = MutagenFile(caminho, easy=True)
+            asin = ""
+            if audio is not None and audio.tags:
+                for chave in ("amazon_asin", "AMAZON_ASIN"):
+                    valores = audio.tags.get(chave)
+                    if valores:
+                        asin = str(valores[0])
+                        break
+            if not asin:
+                continue
+            letra = parse_letra(cliente.letra(asin))
+            conteudo = letra.lrc() or letra.texto_puro()
+            if not conteudo:
+                continue
+            with open(
+                os.path.splitext(caminho)[0] + ".lrc", "w", encoding="utf-8"
+            ) as fh:
+                fh.write(conteudo + "\n")
+            gravados += 1
+        except Exception:
+            continue
+    return gravados
 
 
 def _cmd_login(args: argparse.Namespace) -> int:
@@ -449,7 +843,7 @@ def _cmd_auth(args: argparse.Namespace) -> int:
         ("Cookies", str(estado.get("cookies"))),
         ("Origem", str(estado.get("origem") or metodo)),
         ("Guardado em", quando),
-        ("Validação", "local ok; catálogo/manifesto pendentes na conta real"),
+        ("Validação", "a chamada assinada valida contra a conta no uso"),
     ], linhas=["Trocar de conta: amdl login · Sair: amdl logout"])))
     return 0
 
@@ -530,8 +924,8 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
          settings.directory + ("" if os.path.isdir(settings.directory) else " (ainda não existe)")),
         ("ok", "Qualidade pedida",
          f"{QUALITY_NAMES[settings.quality]} ({QUALITY_LABELS[settings.quality]})"),
-        ("aviso", "Catálogo/manifesto",
-         "pendente de validação na conta real (nada inventado)"),
+        ("ok" if estado.get("logado") else "aviso", "Catálogo/manifesto",
+         "API mobile assinada (metadados, manifesto DASH, licença)"),
     ]
     # accent_color inválido não bloqueia nada (cai na cor padrão com
     # aviso), mas o doctor aponta; nome válido não é aviso.
@@ -652,7 +1046,12 @@ def _cmd_fila(args: argparse.Namespace) -> int:
             print("fila: nada pendente")
             return 0
         args.alvos = pendentes
-        return _cmd_dl(args, pendentes)
+        codigo = _cmd_dl(args, pendentes)
+        for item in fila:
+            if item.get("estado") == "pendente":
+                item["estado"] = "baixado" if codigo == 0 else "falhou"
+        _gravar_fila(args, fila)
+        return codigo
     if not fila:
         print("fila vazia. Adicione com: amdl fila adicionar <url>")
         return 0
@@ -690,10 +1089,31 @@ def _cmd_import_playlist(args: argparse.Namespace) -> int:
     if args.dry_run:
         print("[dry-run] nada foi baixado nem gravado")
         return 0
-    raise AmazonUltraError(
-        "casar os itens com o catálogo Amazon depende de busca ainda não "
-        "verificada na conta real; use --dry-run para conferir a lista"
-    )
+    if not auth.tem_login(_pasta_perfil(args)):
+        raise AmazonUltraError("sem login: rode `amdl login` antes de importar")
+    settings = _settings(args)
+    cliente = _cliente(args, settings)
+    alvos: list[str] = []
+    for item in itens:
+        if eh_asin(item) or "amazon." in item:
+            alvos.append(item)
+        elif args.auto:
+            resultados = cliente.buscar(item, "track", 1)
+            if resultados:
+                alvos.append(resultados[0].asin)
+            else:
+                print(f"[!] sem resultado na busca: {item}", file=sys.stderr)
+        else:
+            print(f"[!] item sem ASIN/URL (use --auto para buscar): {item}",
+                  file=sys.stderr)
+    if not alvos:
+        return 1
+    args.alvos = alvos
+    args.dry_run = False
+    for atributo in ("tag_only", "no_sentinel", "playlist_as_albums", "no_m3u"):
+        if not hasattr(args, atributo):
+            setattr(args, atributo, False)
+    return _cmd_dl(args, alvos)
 
 
 def _cmd_export_playlist(args: argparse.Namespace) -> int:
@@ -709,7 +1129,28 @@ def _cmd_export_playlist(args: argparse.Namespace) -> int:
         print(f"export-playlist: {len(faixas)} faixa(s) em {destino}")
         return 0
     ref = parse_referencia(args.alvo)
-    _cliente(args, _settings(args)).playlist(ref)
+    if not auth.tem_login(_pasta_perfil(args)):
+        raise AmazonUltraError("sem login: rode `amdl login` antes de exportar")
+    playlist = _cliente(args, _settings(args)).playlist(ref.asin)
+    manifesto = {
+        "formato": "ultra-playlist",
+        "origem": "amazon-music-ultra",
+        "titulo": playlist.titulo,
+        "asin": playlist.asin,
+        "faixas": [
+            {
+                "asin": faixa.asin,
+                "titulo": faixa.titulo,
+                "artista": faixa.artista,
+                "album": faixa.album,
+                "album_asin": faixa.album_asin,
+            }
+            for faixa in playlist.faixas
+        ],
+    }
+    with open(destino, "w", encoding="utf-8") as fh:
+        json.dump(manifesto, fh, ensure_ascii=False, indent=2)
+    print(f"export-playlist: {len(playlist.faixas)} faixa(s) em {destino}")
     return 0
 
 
@@ -832,8 +1273,8 @@ def _cmd_local(args: argparse.Namespace) -> int:
     elif args.comando == "tags":
         if getattr(args, "covers_only", False) or getattr(args, "force_covers", False):
             raise AmazonUltraError(
-                "atualizar capas depende do catálogo ainda não verificado; "
-                "nada foi alterado (use --tags-only para o retag local)"
+                "atualizar capas pelo catálogo é no download: "
+                "amdl dl <url> --tag-only (nada foi alterado aqui)"
             )
         multi = settings.multi_value_tags
         if getattr(args, "multi_tags", False):
@@ -913,10 +1354,15 @@ def _cmd_local(args: argparse.Namespace) -> int:
             ("Pasta", pasta),
         ])))
         if faltando and not dry:
-            raise AmazonUltraError(
-                "busca de letras em provedor ainda pendente de validação; "
-                f"{len(faltando)} faixa(s) continuam sem .lrc"
-            )
+            buscadas = _letras_da_conta(args, settings, faltando)
+            faltando = [c for c in sem_lrc(pasta)]
+            if buscadas:
+                print(f"Letras: {buscadas} .lrc buscado(s) na conta Amazon")
+            if faltando:
+                raise AmazonUltraError(
+                    f"{len(faltando)} faixa(s) continuam sem .lrc "
+                    "(sem letra na conta ou sem ASIN na tag)"
+                )
     elif args.comando == "sync-db":
         entradas = indice_local(pasta)
         if dry:
@@ -936,8 +1382,8 @@ def _cmd_local(args: argparse.Namespace) -> int:
         for pendencia in pendencias:
             print(f"  {pendencia}")
         raise AmazonUltraError(
-            f"retry: {len(pendencias)} pendência(s); retomada depende do catálogo "
-            "ainda não verificado na conta real"
+            f"retry: {len(pendencias)} pendência(s); rode `amdl login` e "
+            "tente de novo para retomar pelo ASIN"
         )
     return 0
 
@@ -997,6 +1443,22 @@ def main(argv: list[str] | None = None) -> int:
                     return 0
             print("sessão removida" if auth.logout(_pasta_perfil(args)) else "sem sessão guardada")
             return 0
+        if comando == "retry" and auth.tem_login(_pasta_perfil(args)):
+            settings = _settings(args)
+            pasta = getattr(args, "pasta", "") or settings.directory
+            pendencias = [
+                linha.strip()
+                for linha in pendencias_retry(os.path.expanduser(pasta))
+                if eh_asin(linha.strip())
+            ]
+            if pendencias:
+                args.alvos = pendencias
+                for atributo in ("tag_only", "no_sentinel", "playlist_as_albums",
+                                 "no_m3u", "dry_run"):
+                    if not hasattr(args, atributo):
+                        setattr(args, atributo, False)
+                return _cmd_dl(args, pendencias)
+            return _cmd_local(args)
         if comando in (
             "stats", "library", "scan", "duplicates", "lyrics", "tags", "cleanup",
             "organize", "inspect", "artists", "retry", "sync-db",
@@ -1011,10 +1473,19 @@ def main(argv: list[str] | None = None) -> int:
         if comando == "update":
             return _cmd_update(args)
         if comando == "search":
-            if not auth.tem_login(_pasta_perfil(args)):
-                raise AmazonUltraError("sem login: rode `amdl login` antes de buscar")
-            _cliente(args, _settings(args)).buscar(" ".join(args.termo), args.tipo, args.limite)
-            return 0
+            return _cmd_search(args)
+        if comando == "lucky":
+            return _cmd_lucky(args)
+        if comando == "sync-playlist":
+            if not args.alvo:
+                raise AmazonUltraError("uso: amdl sync-playlist <url da playlist>")
+            args.alvos = [args.alvo]
+            return _cmd_dl(args, [args.alvo])
+        if comando in ("sync-favorites", "watch"):
+            raise AmazonUltraError(
+                f"{comando}: sem endpoint verificado na referência; "
+                "nada foi inventado (use dl/search/lucky)"
+            )
         if comando == "completion":
             return _cmd_completion(args)
         if comando == "atalho":
@@ -1024,11 +1495,7 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_perfis(args)
         if comando == "perfil":
             return _cmd_perfil(args)
-        # lucky/sync-*/watch: dependem do catálogo verificado.
-        if not auth.tem_login(_pasta_perfil(args)):
-            raise AmazonUltraError(f"sem login: rode `amdl login` antes de usar {comando}")
-        auth.validar(_pasta_perfil(args))
-        return 0
+        raise AmazonUltraError(f"comando desconhecido: {comando}")
     except KeyboardInterrupt:
         return 130
     except EOFError:

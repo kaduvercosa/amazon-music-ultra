@@ -22,10 +22,12 @@ def test_nome_e_tags_sem_inventar():
 
 def test_mpd_generico():
     xml = """<MPD><Period><AdaptationSet>
-      <Representation id="1" codecs="flac" bandwidth="1000" audioSamplingRate="96000"/>
+      <Representation id="1" codecs="flac" bandwidth="1000" audioSamplingRate="96000">
+        <BaseURL>https://exemplo.invalid/faixa.mp4</BaseURL>
+      </Representation>
       <ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>
     </AdaptationSet></Period></MPD>"""
-    reps = parse_mpd(xml)
+    reps = parse_mpd(xml).representacoes
     assert reps[0].codec == "flac" and reps[0].sample_rate == 96000
     assert tem_pssh(xml)
 

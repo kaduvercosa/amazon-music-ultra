@@ -10,12 +10,14 @@ explicado) e mesma complexidade. Só diverge o que a plataforma impõe:
 login OAuth de aparelho pelo navegador, catálogo por ASIN e stream
 protegido por Widevine.
 
-> **Estado honesto:** a parte local está completa e validada offline
-> (assistente, login guiado, config, biblioteca, tags/letras retroativas,
-> manutenção, fila, doctor). Catálogo, busca, manifesto e descriptografia
-> dependem de validação contra a conta real — os endpoints internos do
-> Amazon Music não são públicos — e até lá degradam com erro claro, sem
-> inventar endpoint, campo ou qualidade. Ver `SKILL.md`.
+> **Estado honesto:** login OAuth confirmado no aparelho real e
+> download implementado igual aos projetos de referência (amzdl):
+> metadados e manifesto DASH pela API mobile assinada, chave Widevine
+> com o `.wvd` do próprio usuário, descriptografia CENC e remux em
+> Python puro, tags/capa/.lrc e qualidade real por faixa. A validação
+> do download contra a conta real (com o `.wvd` do dono) é a etapa que
+> falta; nada de endpoint, campo ou qualidade inventado. Ver
+> `docs/WIDEVINE.md` e `SKILL.md`.
 
 ## Instalação
 
@@ -35,8 +37,11 @@ amdl
 ```
 
 Núcleo 100% Python puro: instala no a-Shell sem compilar nada. Sem o
-extra Widevine o programa abre, configura, faz login e diagnostica; só
-o download protegido falha, com erro nomeando o que falta.
+extra Widevine o programa abre, configura, faz login, busca e
+diagnostica; só o download protegido falha, com erro nomeando o que
+falta. Para baixar, configure o seu CDM:
+`amdl config set widevine_cdm <arquivo.wvd>` (o que é e segurança:
+[docs/WIDEVINE.md](docs/WIDEVINE.md)).
 
 ## Início rápido
 
