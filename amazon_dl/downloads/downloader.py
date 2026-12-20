@@ -142,7 +142,7 @@ def verificar_espaco(settings: Settings) -> str:
     return f"{livre / 1e9:.1f} GB livres".replace(".", ",")
 
 
-def _asin_da_tag(caminho: str) -> str:
+def asin_da_tag(caminho: str) -> str:
     try:
         from mutagen import File as MutagenFile
 
@@ -163,7 +163,7 @@ def _existente(pasta: str, nome: str, asin: str = "") -> str:
         if os.path.isfile(caminho):
             # Nome igual de outra faixa (playlist) não é esta faixa:
             # só pula se a tag não disser outro ASIN.
-            asin_tag = _asin_da_tag(caminho)
+            asin_tag = asin_da_tag(caminho)
             if asin and asin_tag and asin_tag != asin:
                 continue
             return caminho
@@ -226,7 +226,7 @@ def baixar_faixa(
     extensao = remux.extensao(representacao.codec)
     destino = os.path.join(pasta, nome + extensao)
     if os.path.isfile(destino):
-        asin_tag = _asin_da_tag(destino)
+        asin_tag = asin_da_tag(destino)
         if asin_tag and asin_tag != faixa.asin:
             # Mesmo nome, outra faixa: não sobrescreve nem pula errado.
             nome = f"{nome} [{faixa.asin}]"

@@ -728,10 +728,23 @@ def _retag_ref(
         plano = planejar_album(settings, cliente, faixas)
     alterados = 0
     for faixa in faixas:
-        nome = nome_arquivo(settings, faixa)
-        for extensao in (".flac", ".opus", ".m4a", ".mp4"):
-            caminho = os.path.join(plano.pasta, nome + extensao)
-            if os.path.isfile(caminho):
+        # Mesmo nome de outra faixa (playlist): arquivo com sufixo
+        # [ASIN] é o desta; sem sufixo, só retaga se a tag não disser
+        # outro ASIN -- nunca sobrescreve tags da faixa vizinha.
+        nomes = [nome_arquivo(settings, faixa)]
+        nomes.append(f"{nomes[0]} [{faixa.asin}]")
+        for nome in nomes:
+            achou = False
+            for extensao in (".flac", ".opus", ".m4a", ".mp4"):
+                caminho = os.path.join(plano.pasta, nome + extensao)
+                if not os.path.isfile(caminho):
+                    continue
+                from amazon_dl.downloads.downloader import asin_da_tag
+
+                asin_tag = asin_da_tag(caminho)
+                if asin_tag and asin_tag != faixa.asin:
+                    continue
+                achou = True
                 rep = plano.representacoes.get(faixa.asin)
                 if tags_escrita.gravar(
                     caminho, faixa, multi=settings.multi_value_tags,
@@ -739,6 +752,8 @@ def _retag_ref(
                     dry_run=bool(getattr(args, "dry_run", False)),
                 ):
                     alterados += 1
+                break
+            if achou:
                 break
     verbo = "seriam retagados" if getattr(args, "dry_run", False) else "retagado(s)"
     print(f"tag-only: {alterados} arquivo(s) {verbo} em {plano.pasta}")
