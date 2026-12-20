@@ -483,6 +483,7 @@ def _executar_plano(
             resultados,
             capa,
             sentinela=not getattr(args, "no_sentinel", False),
+            contexto=f"playlist:{subtitulo}" if playlist else "",
         )
         if playlist and not getattr(args, "no_m3u", False):
             _gravar_m3u(plano, resultados)
@@ -596,18 +597,31 @@ def _baixar_ref(
             titulo="Álbum", subtitulo=f"{album.artista} — {album.titulo}",
             capa_url=album.capa_url,
         )
-    # ASIN pelado: o catálogo diz o tipo, sem chutar.
+    # ASIN pelado: o catálogo diz o tipo, casando o ASIN exato (a
+    # resposta de uma faixa também traz o álbum dela, e vice-versa).
     resposta = cliente.metadados([ref.asin])
     for chave, tipo in (
-        ("albumList", "album"), ("albumsList", "album"),
         ("trackList", "track"), ("tracksList", "track"),
+        ("albumList", "album"), ("albumsList", "album"),
         ("artistList", "artist"), ("artistsList", "artist"),
     ):
-        if resposta.get(chave):
+        itens = resposta.get(chave)
+        if isinstance(itens, list) and any(
+            isinstance(item, dict)
+            and str(item.get("asin") or item.get("globalAsin") or "") == ref.asin
+            for item in itens
+        ):
             return _baixar_ref(
                 args, settings, cliente, Referencia(tipo=tipo, asin=ref.asin)
             )
-    raise AmazonUltraError(f"ASIN {ref.asin} não encontrado no catálogo da conta")
+    try:
+        return _baixar_ref(
+            args, settings, cliente, Referencia(tipo="playlist", asin=ref.asin)
+        )
+    except AmazonUltraError:
+        raise AmazonUltraError(
+            f"ASIN {ref.asin} não encontrado no catálogo da conta"
+        ) from None
 
 
 def _baixar_artista(
@@ -636,7 +650,11 @@ def _baixar_artista(
     return codigo
 
 
-def _cmd_dl(args: argparse.Namespace, alvos: list[str] | None = None) -> int:
+def _cmd_dl(
+    args: argparse.Namespace,
+    alvos: list[str] | None = None,
+    codigos_por_alvo: dict[str, int] | None = None,
+) -> int:
     settings = _settings(args)
     _aplicar_flags(args, settings)
     alvos = _expandir_alvos(alvos if alvos is not None else args.alvos)
@@ -674,14 +692,18 @@ def _cmd_dl(args: argparse.Namespace, alvos: list[str] | None = None) -> int:
             continue
         if not dry_run and not getattr(args, "tag_only", False):
             widevine.exigir(settings.widevine_cdm)
+        codigo_alvo = 0
         try:
             if getattr(args, "tag_only", False):
-                codigo |= _retag_ref(args, settings, cliente, ref)
+                codigo_alvo = _retag_ref(args, settings, cliente, ref)
             else:
-                codigo |= _baixar_ref(args, settings, cliente, ref)
+                codigo_alvo = _baixar_ref(args, settings, cliente, ref)
         except AmazonUltraError as exc:
             print(f"[!] {exc}", file=sys.stderr)
-            codigo = 1
+            codigo_alvo = 1
+        if codigos_por_alvo is not None:
+            codigos_por_alvo[alvo] = codigo_alvo
+        codigo |= codigo_alvo
     return codigo
 
 
@@ -695,12 +717,15 @@ def _retag_ref(
     from amazon_dl.tags import escrita as tags_escrita
 
     if ref.tipo == "playlist":
-        faixas = cliente.playlist(ref.asin).faixas
+        playlist = cliente.playlist(ref.asin)
+        faixas = playlist.faixas
+        plano = planejar_playlist(settings, cliente, playlist.titulo, faixas)
     elif ref.tipo == "track" or ref.track_asin:
         faixas = [cliente.faixa(ref.track_asin or ref.asin)]
+        plano = planejar_album(settings, cliente, faixas)
     else:
         faixas = cliente.album(ref.asin).faixas
-    plano = planejar_album(settings, cliente, faixas)
+        plano = planejar_album(settings, cliente, faixas)
     alterados = 0
     for faixa in faixas:
         nome = nome_arquivo(settings, faixa)
@@ -711,10 +736,12 @@ def _retag_ref(
                 if tags_escrita.gravar(
                     caminho, faixa, multi=settings.multi_value_tags,
                     qualidade_real=rep.rotulo_qualidade() if rep else "",
+                    dry_run=bool(getattr(args, "dry_run", False)),
                 ):
                     alterados += 1
                 break
-    print(f"tag-only: {alterados} arquivo(s) retagado(s) em {plano.pasta}")
+    verbo = "seriam retagados" if getattr(args, "dry_run", False) else "retagado(s)"
+    print(f"tag-only: {alterados} arquivo(s) {verbo} em {plano.pasta}")
     return 0
 
 
@@ -796,6 +823,52 @@ def _letras_da_conta(
         except Exception:
             continue
     return gravados
+
+
+def _cmd_retry(args: argparse.Namespace) -> int:
+    """Retoma os .missing.txt respeitando o contexto (playlist/álbum)."""
+    settings = _settings(args)
+    raiz = os.path.expanduser(getattr(args, "pasta", "") or settings.directory)
+    grupos: list[tuple[str, list[str]]] = []  # (contexto, asins)
+    if os.path.isdir(raiz):
+        for pasta, _sub, arquivos in os.walk(raiz):
+            for nome in sorted(arquivos):
+                if not nome.endswith(".missing.txt"):
+                    continue
+                contexto = ""
+                asins: list[str] = []
+                with open(
+                    os.path.join(pasta, nome), encoding="utf-8", errors="replace"
+                ) as fh:
+                    for linha in fh:
+                        linha = linha.strip()
+                        if linha.startswith("#contexto:"):
+                            contexto = linha[len("#contexto:"):]
+                        elif eh_asin(linha):
+                            asins.append(linha)
+                if asins:
+                    grupos.append((contexto, asins))
+    if not grupos:
+        args.comando = "retry"
+        return _cmd_local(args)
+    for atributo in ("tag_only", "no_sentinel", "playlist_as_albums",
+                     "no_m3u", "dry_run"):
+        if not hasattr(args, atributo):
+            setattr(args, atributo, False)
+    cliente = _cliente(args, settings)
+    codigo = 0
+    for contexto, asins in grupos:
+        if contexto.startswith("playlist:"):
+            nome_playlist = contexto[len("playlist:"):]
+            faixas = [cliente.faixa(asin) for asin in asins]
+            plano = planejar_playlist(settings, cliente, nome_playlist, faixas)
+            codigo |= _executar_plano(
+                args, settings, cliente, plano,
+                titulo="Retry", subtitulo=nome_playlist, playlist=True,
+            )
+        else:
+            codigo |= _cmd_dl(args, asins)
+    return codigo
 
 
 def _cmd_login(args: argparse.Namespace) -> int:
@@ -1046,11 +1119,15 @@ def _cmd_fila(args: argparse.Namespace) -> int:
             print("fila: nada pendente")
             return 0
         args.alvos = pendentes
-        codigo = _cmd_dl(args, pendentes)
-        for item in fila:
-            if item.get("estado") == "pendente":
-                item["estado"] = "baixado" if codigo == 0 else "falhou"
-        _gravar_fila(args, fila)
+        codigos: dict[str, int] = {}
+        codigo = _cmd_dl(args, pendentes, codigos)
+        if not getattr(args, "dry_run", False):
+            for item in fila:
+                if item.get("estado") == "pendente" and item["link"] in codigos:
+                    item["estado"] = (
+                        "baixado" if codigos[item["link"]] == 0 else "falhou"
+                    )
+            _gravar_fila(args, fila)
         return codigo
     if not fila:
         print("fila vazia. Adicione com: amdl fila adicionar <url>")
@@ -1444,21 +1521,7 @@ def main(argv: list[str] | None = None) -> int:
             print("sessão removida" if auth.logout(_pasta_perfil(args)) else "sem sessão guardada")
             return 0
         if comando == "retry" and auth.tem_login(_pasta_perfil(args)):
-            settings = _settings(args)
-            pasta = getattr(args, "pasta", "") or settings.directory
-            pendencias = [
-                linha.strip()
-                for linha in pendencias_retry(os.path.expanduser(pasta))
-                if eh_asin(linha.strip())
-            ]
-            if pendencias:
-                args.alvos = pendencias
-                for atributo in ("tag_only", "no_sentinel", "playlist_as_albums",
-                                 "no_m3u", "dry_run"):
-                    if not hasattr(args, atributo):
-                        setattr(args, atributo, False)
-                return _cmd_dl(args, pendencias)
-            return _cmd_local(args)
+            return _cmd_retry(args)
         if comando in (
             "stats", "library", "scan", "duplicates", "lyrics", "tags", "cleanup",
             "organize", "inspect", "artists", "retry", "sync-db",

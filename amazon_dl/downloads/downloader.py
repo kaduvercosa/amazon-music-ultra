@@ -142,10 +142,30 @@ def verificar_espaco(settings: Settings) -> str:
     return f"{livre / 1e9:.1f} GB livres".replace(".", ",")
 
 
-def _existente(pasta: str, nome: str) -> str:
+def _asin_da_tag(caminho: str) -> str:
+    try:
+        from mutagen import File as MutagenFile
+
+        audio = MutagenFile(caminho, easy=True)
+        if audio is not None and audio.tags:
+            for chave in ("amazon_asin", "AMAZON_ASIN"):
+                valores = audio.tags.get(chave)
+                if valores:
+                    return str(valores[0])
+    except Exception:
+        pass
+    return ""
+
+
+def _existente(pasta: str, nome: str, asin: str = "") -> str:
     for extensao in _EXTENSOES_CONHECIDAS:
         caminho = os.path.join(pasta, nome + extensao)
         if os.path.isfile(caminho):
+            # Nome igual de outra faixa (playlist) não é esta faixa:
+            # só pula se a tag não disser outro ASIN.
+            asin_tag = _asin_da_tag(caminho)
+            if asin and asin_tag and asin_tag != asin:
+                continue
             return caminho
     return ""
 
@@ -205,7 +225,13 @@ def baixar_faixa(
     nome = nome_arquivo(settings, faixa)
     extensao = remux.extensao(representacao.codec)
     destino = os.path.join(pasta, nome + extensao)
-    existente = _existente(pasta, nome)
+    if os.path.isfile(destino):
+        asin_tag = _asin_da_tag(destino)
+        if asin_tag and asin_tag != faixa.asin:
+            # Mesmo nome, outra faixa: não sobrescreve nem pula errado.
+            nome = f"{nome} [{faixa.asin}]"
+            destino = os.path.join(pasta, nome + extensao)
+    existente = _existente(pasta, nome, faixa.asin)
     if existente:
         return ResultadoItem(
             faixa=faixa,
@@ -299,6 +325,7 @@ def gravar_capa_e_sentinela(
     capa: bytes | None,
     *,
     sentinela: bool = True,
+    contexto: str = "",
 ) -> None:
     """cover.jpg na pasta e .missing.txt com o que faltou (retry lê)."""
     if not resultados:
@@ -313,13 +340,33 @@ def gravar_capa_e_sentinela(
         except OSError:
             pass
     if sentinela and settings.write_sentinel:
-        faltantes = [r.faixa.asin for r in resultados if r.erro]
         caminho = os.path.join(plano.pasta, ".missing.txt")
         try:
+            # Mescla com o que já estava pendente: baixar uma faixa
+            # avulsa não apaga as outras pendências da pasta. Só sai
+            # da lista quem foi tentado agora e deu certo.
+            anteriores: list[str] = []
+            contexto_anterior = ""
+            if os.path.isfile(caminho):
+                with open(caminho, encoding="utf-8", errors="replace") as fh:
+                    for linha in fh:
+                        linha = linha.strip()
+                        if linha.startswith("#contexto:"):
+                            contexto_anterior = linha[len("#contexto:"):]
+                        elif linha:
+                            anteriores.append(linha)
+            resolvidos = {r.faixa.asin for r in resultados if not r.erro}
+            faltantes = [a for a in anteriores if a not in resolvidos]
+            for resultado in resultados:
+                if resultado.erro and resultado.faixa.asin not in faltantes:
+                    faltantes.append(resultado.faixa.asin)
+            contexto_final = contexto or contexto_anterior
             if faltantes:
                 os.makedirs(plano.pasta, exist_ok=True)
+                linhas = ([f"#contexto:{contexto_final}"] if contexto_final else [])
+                linhas += faltantes
                 with open(caminho, "w", encoding="utf-8") as fh:
-                    fh.write("\n".join(faltantes) + "\n")
+                    fh.write("\n".join(linhas) + "\n")
             elif os.path.isfile(caminho):
                 os.remove(caminho)
         except OSError:

@@ -72,20 +72,21 @@ def gravar(
     qualidade_real: str = "",
     capa: bytes | None = None,
     letra: str = "",
+    dry_run: bool = False,
 ) -> list[str]:
     """Grava só o que mudou; devolve os campos alterados (diff real)."""
     extensao = os.path.splitext(caminho)[1].lower()
     tags = montar_tags(faixa, multi=multi, qualidade_real=qualidade_real, letra=letra)
     if extensao == ".flac":
-        return _gravar_flac(caminho, tags, capa)
+        return _gravar_flac(caminho, tags, capa, dry_run=dry_run)
     if extensao == ".opus":
-        return _gravar_opus(caminho, tags, capa)
+        return _gravar_opus(caminho, tags, capa, dry_run=dry_run)
     if extensao in (".mp4", ".m4a"):
-        return _gravar_mp4(caminho, faixa, tags, capa)
+        return _gravar_mp4(caminho, faixa, tags, capa, dry_run=dry_run)
     return []
 
 
-def _gravar_flac(caminho: str, tags: dict[str, list[str]], capa: bytes | None) -> list[str]:
+def _gravar_flac(caminho: str, tags: dict[str, list[str]], capa: bytes | None, *, dry_run: bool = False) -> list[str]:
     from mutagen.flac import FLAC, Picture
 
     audio = FLAC(caminho)
@@ -102,12 +103,12 @@ def _gravar_flac(caminho: str, tags: dict[str, list[str]], capa: bytes | None) -
         audio.clear_pictures()
         audio.add_picture(foto)
         mudancas.append("COVER")
-    if mudancas:
+    if mudancas and not dry_run:
         audio.save()
     return mudancas
 
 
-def _gravar_opus(caminho: str, tags: dict[str, list[str]], capa: bytes | None) -> list[str]:
+def _gravar_opus(caminho: str, tags: dict[str, list[str]], capa: bytes | None, *, dry_run: bool = False) -> list[str]:
     from mutagen.oggopus import OggOpus
 
     audio = OggOpus(caminho)
@@ -126,7 +127,7 @@ def _gravar_opus(caminho: str, tags: dict[str, list[str]], capa: bytes | None) -
         bloco += struct.pack(">I", len(capa)) + capa
         audio["METADATA_BLOCK_PICTURE"] = [base64.b64encode(bloco).decode("ascii")]
         mudancas.append("COVER")
-    if mudancas:
+    if mudancas and not dry_run:
         audio.save()
     return mudancas
 
@@ -147,7 +148,8 @@ _ATOMOS_MP4 = {
 
 
 def _gravar_mp4(
-    caminho: str, faixa: Faixa, tags: dict[str, list[str]], capa: bytes | None
+    caminho: str, faixa: Faixa, tags: dict[str, list[str]], capa: bytes | None,
+    *, dry_run: bool = False,
 ) -> list[str]:
     from mutagen.mp4 import MP4, MP4Cover
 
@@ -175,6 +177,6 @@ def _gravar_mp4(
         formato = MP4Cover.FORMAT_PNG if _mime_capa(capa) == "image/png" else MP4Cover.FORMAT_JPEG
         audio.tags["covr"] = [MP4Cover(capa, imageformat=formato)]
         mudancas.append("COVER")
-    if mudancas:
+    if mudancas and not dry_run:
         audio.save()
     return mudancas

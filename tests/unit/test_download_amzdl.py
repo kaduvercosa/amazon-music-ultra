@@ -420,6 +420,7 @@ def _transporte_falso(registro: list) -> object:
 def test_cliente_fluxo_assinado(tmp_path):
     registro: list = []
     sessao = _sessao_falsa()
+    auth.salvar_sessao(sessao, str(tmp_path))  # como o login deixa
     cliente = ClienteAmazon(
         sessao, pasta_perfil=str(tmp_path), transporte=_transporte_falso(registro)
     )
@@ -637,3 +638,37 @@ def test_cli_dl_e_search_com_cliente_falso(tmp_path, monkeypatch, capsys):
 
     assert main(["search", "teste", "-t", "album"]) == 0
     assert "B0000000AL" in capsys.readouterr().out
+
+
+def test_regressoes_devin_pr7(tmp_path, monkeypatch):
+    import asyncio
+
+    # Sentinela mescla: baixar uma não apaga as outras pendências.
+    settings = Settings(directory=str(tmp_path))
+    faixa = Faixa(asin="B000000001", titulo="Um", artista="A", album="Al", numero=1)
+    plano = downloader.PlanoLote(faixas=[faixa], pasta=str(tmp_path / "album"))
+    os.makedirs(plano.pasta)
+    with open(os.path.join(plano.pasta, ".missing.txt"), "w", encoding="utf-8") as fh:
+        fh.write("#contexto:playlist:Minha\nB000000001\nB000000002\n")
+    downloader.gravar_capa_e_sentinela(
+        settings, plano,
+        [downloader.ResultadoItem(faixa=faixa, caminho="x.flac")], None,
+    )
+    conteudo = open(os.path.join(plano.pasta, ".missing.txt"), encoding="utf-8").read()
+    assert "B000000002" in conteudo and "B000000001" not in conteudo
+    assert "#contexto:playlist:Minha" in conteudo
+
+    # Retag dry-run não grava.
+    from mutagen.flac import FLAC
+
+    from amazon_dl.tags.escrita import gravar
+
+    frames = [b"\xff\xf8" + b"\x00" * 40]
+    cliente = _ClienteFalso(_fmp4(b"flac", frames))
+    monkeypatch.setattr(downloader.widevine, "obter_chave", lambda *a, **k: CHAVE)
+    plano2 = downloader.planejar_album(settings, cliente, [faixa])
+    resultado = asyncio.run(downloader.baixar_plano(settings, cliente, plano2))[0]
+    faixa2 = Faixa(asin="B000000001", titulo="Outro Título", artista="A", album="Al")
+    mudancas = gravar(resultado.caminho, faixa2, dry_run=True)
+    assert "TITLE" in mudancas
+    assert FLAC(resultado.caminho)["TITLE"] == ["Um"]

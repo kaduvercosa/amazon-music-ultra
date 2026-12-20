@@ -221,7 +221,15 @@ class ClienteAmazon:
                 "authorizeDevice não devolveu customerId; rode `amdl login` de novo"
             )
         self.sessao.customer_id = customer_id
-        auth.salvar_sessao(self.sessao, self.pasta_perfil)
+        # Só persiste se o disco ainda tem esta sessão: um logout
+        # durante a chamada não pode ser desfeito pela gravação.
+        atual = auth.carregar_sessao(self.pasta_perfil)
+        if (
+            atual.device_serial == self.sessao.device_serial
+            and atual.refresh_token == self.sessao.refresh_token
+            and (atual.refresh_token or atual.cookie)
+        ):
+            auth.salvar_sessao(self.sessao, self.pasta_perfil)
         return customer_id
 
     # -- metadados ------------------------------------------------------
