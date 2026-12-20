@@ -607,8 +607,8 @@ def executar_login(
         ]
         linhas = [
             "Tokens guardados neste aparelho, valor nunca exibido.",
-            "Catálogo/manifesto ainda dependem de validação na conta",
-            "real; se algo recusar, a alternativa é: amdl login --cookie",
+            "Para baixar, configure o seu CDM Widevine:",
+            "amdl config set widevine_cdm <arquivo.wvd> (docs/WIDEVINE.md)",
             "Próximo passo: amdl doctor",
         ]
     else:
@@ -619,9 +619,8 @@ def executar_login(
             ("Arquivo", destino),
         ]
         linhas = [
-            "Formato validado localmente. A conferência da sessão no",
-            "servidor depende de endpoint ainda não verificado na conta",
-            "real; se a sessão vencer, rode amdl login de novo.",
+            "Formato validado localmente. Login por cookie não baixa:",
+            "para baixar, rode o login OAuth (amdl login).",
             "Próximo passo: amdl doctor",
         ]
     print("\n".join(ap.painel("Login guardado", pares=pares, linhas=linhas)))

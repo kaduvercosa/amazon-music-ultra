@@ -40,12 +40,14 @@ analyze = ["numpy"]
 keyring = ["keyring"]
 # Descriptografia Widevine do stream Ultra HD/HD. pywidevine é Python
 # puro, mas exige um CDM/chave de aparelho fornecida pelo usuário; no
-# a-Shell pode não existir caminho viável -- pendente de validação no
-# aparelho (ver SKILL.md). Nada compilado é obrigatório.
+# a-Shell o caminho é o CENC/remux em Python puro (ver
+# docs/WIDEVINE.md e SKILL.md). Nada compilado é obrigatório.
 widevine = ["pywidevine", "cryptography"]
 duplicates = ["pyacoustid"]
 all = ["amazon-music-ultra[speed,keyring,widevine,analyze,duplicates]", "platformdirs"]
-dev = ["pytest>=8", "pytest-cov>=5", "pytest-randomly>=3.15"]
+# cryptography só para os testes (gerar chave RSA falsa e conferir o
+# AES puro); em runtime continua sendo do extra [widevine].
+dev = ["pytest>=8", "pytest-cov>=5", "pytest-randomly>=3.15", "cryptography"]
 dev-full = ["amazon-music-ultra[dev]", "ruff>=0.6", "mypy", "vulture>=2.11"]
 
 [project.scripts]

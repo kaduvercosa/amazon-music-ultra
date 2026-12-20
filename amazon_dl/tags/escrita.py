@@ -1,17 +1,28 @@
-"""Escrita de tags FLAC do amazon-music-ultra.
+"""Escrita de tags do amazon-music-ultra (FLAC, Opus e MP4).
 
-Regra da família: nunca apagar valor existente com vazio; só substituir
-com valor novo. Multi-tags só quando ligado na config.
+Regra da família: nunca apagar valor existente com vazio; só
+substituir com valor novo. Multi-tags só quando ligado na config.
+Qualidade no COMMENT é a real entregue (representação baixada), nunca
+o teto do nível configurado. Capa embutida só quando há bytes de capa
+e a config pede; letra embutida só com texto real da conta.
 """
 
 from __future__ import annotations
 
-from mutagen.flac import FLAC
+import base64
+import os
+import struct
 
 from amazon_dl.api.models import Faixa
 
 
-def montar_tags(faixa: Faixa, *, multi: bool = False) -> dict[str, list[str]]:
+def montar_tags(
+    faixa: Faixa,
+    *,
+    multi: bool = False,
+    qualidade_real: str = "",
+    letra: str = "",
+) -> dict[str, list[str]]:
     tags: dict[str, list[str]] = {}
 
     def por(chave: str, valor: object) -> None:
@@ -22,11 +33,16 @@ def montar_tags(faixa: Faixa, *, multi: bool = False) -> dict[str, list[str]]:
 
     por("TITLE", faixa.titulo)
     por("ARTIST", faixa.artista)
-    por("ALBUMARTIST", faixa.artista)
+    por("ALBUMARTIST", faixa.artista_album or faixa.artista)
     por("ALBUM", faixa.album)
-    por("DATE", faixa.ano)
+    por("DATE", faixa.data or faixa.ano)
     por("ISRC", faixa.isrc)
     por("AMAZON_ASIN", faixa.asin)
+    por("GENRE", faixa.genero)
+    por("LABEL", faixa.gravadora)
+    por("COPYRIGHT", faixa.copyright)
+    if faixa.compositores:
+        tags["COMPOSER"] = list(faixa.compositores) if multi else ["; ".join(faixa.compositores)]
     if faixa.numero:
         por("TRACKNUMBER", faixa.numero)
     if faixa.total_faixas:
@@ -35,18 +51,132 @@ def montar_tags(faixa: Faixa, *, multi: bool = False) -> dict[str, list[str]]:
         por("DISCNUMBER", faixa.disco)
     if faixa.total_discos:
         por("DISCTOTAL", faixa.total_discos)
+    if qualidade_real:
+        por("COMMENT", qualidade_real)
+    if letra:
+        tags["LYRICS"] = [letra]
     return tags
 
 
-def gravar(caminho: str, faixa: Faixa, *, multi: bool = False) -> list[str]:
+def _mime_capa(capa: bytes) -> str:
+    if capa.startswith(b"\x89PNG"):
+        return "image/png"
+    return "image/jpeg"
+
+
+def gravar(
+    caminho: str,
+    faixa: Faixa,
+    *,
+    multi: bool = False,
+    qualidade_real: str = "",
+    capa: bytes | None = None,
+    letra: str = "",
+    dry_run: bool = False,
+) -> list[str]:
     """Grava só o que mudou; devolve os campos alterados (diff real)."""
+    extensao = os.path.splitext(caminho)[1].lower()
+    tags = montar_tags(faixa, multi=multi, qualidade_real=qualidade_real, letra=letra)
+    if extensao == ".flac":
+        return _gravar_flac(caminho, tags, capa, dry_run=dry_run)
+    if extensao == ".opus":
+        return _gravar_opus(caminho, tags, capa, dry_run=dry_run)
+    if extensao in (".mp4", ".m4a"):
+        return _gravar_mp4(caminho, faixa, tags, capa, dry_run=dry_run)
+    return []
+
+
+def _gravar_flac(caminho: str, tags: dict[str, list[str]], capa: bytes | None, *, dry_run: bool = False) -> list[str]:
+    from mutagen.flac import FLAC, Picture
+
     audio = FLAC(caminho)
     mudancas: list[str] = []
-    for chave, valores in montar_tags(faixa, multi=multi).items():
-        atuais = list(audio.get(chave, []))
-        if atuais != valores:
+    for chave, valores in tags.items():
+        if list(audio.get(chave, [])) != valores:
             audio[chave] = valores
             mudancas.append(chave)
-    if mudancas:
+    if capa:
+        foto = Picture()
+        foto.type = 3  # capa frontal
+        foto.mime = _mime_capa(capa)
+        foto.data = capa
+        audio.clear_pictures()
+        audio.add_picture(foto)
+        mudancas.append("COVER")
+    if mudancas and not dry_run:
+        audio.save()
+    return mudancas
+
+
+def _gravar_opus(caminho: str, tags: dict[str, list[str]], capa: bytes | None, *, dry_run: bool = False) -> list[str]:
+    from mutagen.oggopus import OggOpus
+
+    audio = OggOpus(caminho)
+    mudancas: list[str] = []
+    for chave, valores in tags.items():
+        if list(audio.get(chave, [])) != valores:
+            audio[chave] = valores
+            mudancas.append(chave)
+    if capa:
+        # METADATA_BLOCK_PICTURE: bloco FLAC Picture em base64 (padrão Vorbis).
+        mime = _mime_capa(capa).encode("ascii")
+        bloco = struct.pack(">I", 3)
+        bloco += struct.pack(">I", len(mime)) + mime
+        bloco += struct.pack(">I", 0)  # descrição vazia
+        bloco += struct.pack(">IIII", 0, 0, 0, 0)  # dimensões/profundidade/cores
+        bloco += struct.pack(">I", len(capa)) + capa
+        audio["METADATA_BLOCK_PICTURE"] = [base64.b64encode(bloco).decode("ascii")]
+        mudancas.append("COVER")
+    if mudancas and not dry_run:
+        audio.save()
+    return mudancas
+
+
+# Chaves Vorbis -> átomos MP4 (só os campos que o MP4 tem de forma padrão).
+_ATOMOS_MP4 = {
+    "TITLE": "\xa9nam",
+    "ARTIST": "\xa9ART",
+    "ALBUMARTIST": "aART",
+    "ALBUM": "\xa9alb",
+    "DATE": "\xa9day",
+    "GENRE": "\xa9gen",
+    "COMPOSER": "\xa9wrt",
+    "COPYRIGHT": "cprt",
+    "LYRICS": "\xa9lyr",
+    "COMMENT": "\xa9cmt",
+}
+
+
+def _gravar_mp4(
+    caminho: str, faixa: Faixa, tags: dict[str, list[str]], capa: bytes | None,
+    *, dry_run: bool = False,
+) -> list[str]:
+    from mutagen.mp4 import MP4, MP4Cover
+
+    audio = MP4(caminho)
+    if audio.tags is None:
+        audio.add_tags()
+    assert audio.tags is not None
+    mudancas: list[str] = []
+    for chave, atomo in _ATOMOS_MP4.items():
+        valores = tags.get(chave)
+        if valores and list(audio.tags.get(atomo, [])) != valores:
+            audio.tags[atomo] = valores
+            mudancas.append(chave)
+    if faixa.numero:
+        par = [(faixa.numero, faixa.total_faixas or 0)]
+        if list(audio.tags.get("trkn", [])) != par:
+            audio.tags["trkn"] = par
+            mudancas.append("TRACKNUMBER")
+    if faixa.disco:
+        par_disco = [(faixa.disco, faixa.total_discos or 0)]
+        if list(audio.tags.get("disk", [])) != par_disco:
+            audio.tags["disk"] = par_disco
+            mudancas.append("DISCNUMBER")
+    if capa:
+        formato = MP4Cover.FORMAT_PNG if _mime_capa(capa) == "image/png" else MP4Cover.FORMAT_JPEG
+        audio.tags["covr"] = [MP4Cover(capa, imageformat=formato)]
+        mudancas.append("COVER")
+    if mudancas and not dry_run:
         audio.save()
     return mudancas

@@ -1,20 +1,27 @@
-"""Descriptografia Widevine como extra opcional, com degradação elegante.
+"""Chave Widevine com o CDM (.wvd) do próprio usuário, extra opcional.
 
-O stream HD/Ultra HD do Amazon Music é protegido por Widevine (é o que
-separa este irmão do Qobuz/Tidal). O núcleo continua Python puro: sem o
-extra ``[widevine]`` e sem um CDM fornecido pelo usuário, o programa
+O stream do Amazon Music é protegido por Widevine (é o que separa
+este irmão do Qobuz/Tidal). Desenho da referência amzdl: o PSSH do
+manifesto vira desafio de licença no CDM, a Amazon troca o desafio
+pela licença e dela sai a chave de conteúdo que descriptografa o
+CENC (``downloads/cenc.py``, Python puro).
+
+O núcleo continua Python puro: sem o extra ``[widevine]``
+(pywidevine) e sem um ``.wvd`` fornecido pelo usuário, o programa
 abre, configura e diagnostica normalmente e só o download protegido
-falha, com erro claro nomeando o que falta. Se dá para descriptografar
-no iPhone/a-Shell é a validação que decide o suporte pleno no aparelho
-(pendente; ver SKILL.md).
+falha, com erro claro nomeando o que falta. Nenhum CDM de terceiro é
+embutido ou baixado; o arquivo é credencial do usuário, fica só no
+aparelho dele e nunca deve ser enviado em chat (docs/WIDEVINE.md).
 """
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import os
+from collections.abc import Callable
 
-from amazon_dl.nucleo.exceptions import WidevineIndisponivelError
+from amazon_dl.nucleo.exceptions import DownloadError, WidevineIndisponivelError
 
 
 def extra_instalado() -> bool:
@@ -29,23 +36,85 @@ def estado(cdm: str = "") -> str:
         return "extra instalado, CDM não configurado (widevine_cdm)"
     if not os.path.isfile(os.path.expanduser(cdm)):
         return f"CDM não encontrado: {cdm}"
-    return "extra e CDM presentes (validação na conta real pendente)"
+    return "extra e CDM presentes (chave sai do seu .wvd; docs/WIDEVINE.md)"
 
 
 def exigir(cdm: str = "") -> None:
     if not extra_instalado():
         raise WidevineIndisponivelError(
             "download protegido exige o extra Widevine: "
-            "pip install 'amazon-music-ultra[widevine]'"
+            "pip install 'amazon-music-ultra[widevine]' "
+            "(detalhes em docs/WIDEVINE.md)"
         )
-    if not cdm or not os.path.isfile(os.path.expanduser(cdm)):
+    if not cdm:
         raise WidevineIndisponivelError(
-            "CDM Widevine não configurado: amdl config set widevine_cdm <arquivo>"
+            "CDM Widevine não configurado: amdl config set widevine_cdm "
+            "<arquivo.wvd> (o que é e como conseguir: docs/WIDEVINE.md)"
+        )
+    if not os.path.isfile(os.path.expanduser(cdm)):
+        raise WidevineIndisponivelError(
+            f"CDM Widevine não encontrado: {cdm} "
+            "(confira o caminho em widevine_cdm; docs/WIDEVINE.md)"
         )
 
 
-def descriptografar(entrada: str, saida: str, cdm: str = "") -> str:
-    exigir(cdm)
-    raise WidevineIndisponivelError(
-        "descriptografia ainda pendente de validação na conta real/aparelho"
-    )
+def obter_chave(
+    pssh: bytes,
+    cdm_caminho: str,
+    trocar_licenca: Callable[[str], str],
+    *,
+    kid: bytes | None = None,
+) -> bytes:
+    """PSSH + .wvd do usuário -> chave de conteúdo (16 bytes).
+
+    ``trocar_licenca`` recebe o desafio em base64 e devolve a licença
+    em base64 (é a chamada ``getLicenseForPlaybackV2`` do cliente).
+    Com ``kid`` conhecido (do tenc), casa a chave certa; sem ele, usa
+    a primeira chave CONTENT da licença.
+    """
+    exigir(cdm_caminho)
+    if not pssh:
+        raise DownloadError("manifesto sem PSSH Widevine; não dá para pedir a chave")
+    try:
+        from pywidevine.cdm import Cdm
+        from pywidevine.device import Device
+        from pywidevine.pssh import PSSH
+    except ImportError as exc:  # pragma: no cover - exigir já cobre
+        raise WidevineIndisponivelError(
+            "extra Widevine incompleto: pip install 'amazon-music-ultra[widevine]'"
+        ) from exc
+    try:
+        aparelho = Device.load(os.path.expanduser(cdm_caminho))
+    except Exception as exc:
+        raise WidevineIndisponivelError(
+            "não consegui ler o CDM configurado em widevine_cdm "
+            f"({exc.__class__.__name__}); confira se é um .wvd válido "
+            "(docs/WIDEVINE.md)"
+        ) from exc
+    cdm = Cdm.from_device(aparelho)
+    sessao = cdm.open()
+    try:
+        desafio = cdm.get_license_challenge(sessao, PSSH(pssh))
+        licenca_base64 = trocar_licenca(base64.b64encode(desafio).decode("ascii"))
+        try:
+            licenca = base64.b64decode(licenca_base64, validate=True)
+        except ValueError as exc:
+            raise DownloadError("licença Widevine ilegível (base64 inválido)") from exc
+        cdm.parse_license(sessao, licenca)
+        chaves = [chave for chave in cdm.get_keys(sessao) if chave.type == "CONTENT"]
+    except (DownloadError, WidevineIndisponivelError):
+        raise
+    except Exception as exc:
+        raise DownloadError(
+            f"troca de licença Widevine falhou ({exc.__class__.__name__}); "
+            "confira o .wvd e tente de novo (docs/WIDEVINE.md)"
+        ) from exc
+    finally:
+        cdm.close(sessao)
+    if not chaves:
+        raise DownloadError("licença Widevine sem chave de conteúdo")
+    if kid is not None:
+        for chave in chaves:
+            if bytes(chave.kid.bytes) == kid:
+                return bytes(chave.key)
+    return bytes(chaves[0].key)

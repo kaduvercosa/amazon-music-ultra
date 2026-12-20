@@ -2,6 +2,27 @@
 
 ## Não lançado
 
+- Download implementado igual ao amzdl (pedido após o login funcionar
+  no aparelho real e o `dl` parar na validação pendente): metadados
+  pela API mobile assinada com ADP (RSA PKCS#1 v1.5/SHA-256 em Python
+  puro, chave do aparelho do login OAuth), `authorizeDevice` preguiçoso
+  gravando `customer_id` (sessões antigas ganham o campo na primeira
+  vez), manifesto DASH com tier/bitDepth/PSSH web e seleção pela
+  qualidade real (fallback respeitado, espacial fora da seleção
+  linear), chave Widevine com o `.wvd` do próprio usuário como extra
+  opcional (nenhum CDM embutido; `docs/WIDEVINE.md`), descriptografia
+  CENC/AES-CTR em Python puro (AES próprio como reserva, cryptography
+  como caminho rápido), remux FLAC/Opus/MP4/AC-4 sem ffmpeg,
+  tags/capa/.lrc sem apagar valor com vazio, pasta com a etiqueta da
+  qualidade real (`[FLAC 24／96]`, mista agrupada), pool com
+  backpressure, resumo no visual dos irmãos, sentinela `.missing.txt`
+  para o retry, e `search`/`lucky`/`sync-playlist`/`export-playlist`/
+  `import-playlist --auto`/retry/letra retroativa pela conta de
+  verdade. Login só por cookie degrada claro (não assina). SD é Opus,
+  não AAC. Validação do download na conta real com o `.wvd` do dono
+  continua pendente; `sync-favorites`/`watch` seguem sem endpoint
+  verificado, degradando claro.
+
 - Colagem da URL aceita no a-Shell real: prompt e pontinhos vão para
   o stderr, nunca para o descritor de leitura. No a-Shell o stdin é
   pipe somente leitura (isatty virtual, termios simulado ligando o
