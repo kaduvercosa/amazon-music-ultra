@@ -186,3 +186,78 @@ def test_cli_login_help_mostra_oauth_e_cookie(capsys):
         main(["login", "--help"])
     saida = capsys.readouterr().out
     assert "OAuth" in saida and "--cookie" in saida and "maplanding" in saida
+
+
+def test_tokens_nulos_nao_sobrescrevem_sessao_anterior(pasta_config):
+    auth.salvar_cookie("session-id=antigo", pasta_config)
+
+    def transporte(url, corpo):
+        return 200, {
+            "response": {
+                "success": {
+                    "tokens": {"bearer": {"access_token": None, "refresh_token": None}}
+                }
+            }
+        }
+
+    respostas = iter(["trocar", "com.br", "n"])
+    with pytest.raises(AuthError):
+        login_mod.executar_login(
+            pasta_config,
+            perguntar=lambda prompt: next(respostas),
+            oculto=lambda prompt: URL_FINAL,
+            transporte=transporte,
+        )
+    assert auth.carregar_cookie(pasta_config) == "session-id=antigo"
+
+
+def test_resposta_nula_vira_auth_error():
+    fluxo = oauth.iniciar("com.br")
+    with pytest.raises(AuthError, match="sem os tokens"):
+        oauth.registrar(
+            fluxo, "codigo-secreto", transporte=lambda url, corpo: (200, {"response": None})
+        )
+
+
+def test_garantir_sessao_renova_e_grava(pasta_config):
+    sessao = auth.Sessao(
+        metodo="oauth",
+        regiao="com.br",
+        cookie="session-id=abc",
+        access_token="velho",
+        refresh_token="refresh-secreto",
+        token_expira_em=int(time.time()) - 10,
+    )
+    auth.salvar_sessao(sessao, pasta_config)
+    pronta = oauth.garantir_sessao(
+        pasta_config,
+        transporte=lambda url, corpo: (200, {"access_token": "novo", "expires_in": 3600}),
+    )
+    assert pronta.access_token == "novo"
+    assert auth.carregar_sessao(pasta_config).access_token == "novo"
+
+
+def test_assistente_segue_sem_login_se_oauth_recusado(pasta_config, capsys):
+    respostas = iter(["com.br", "n"])
+    guardou, regiao = login_mod.executar_login(
+        pasta_config,
+        permitir_pular=True,
+        perguntar=lambda prompt: next(respostas),
+        oculto=lambda prompt: URL_FINAL,
+        transporte=_resposta_registro(400),
+    )
+    assert not guardou and regiao == "com.br"
+    assert "Seguindo sem login" in capsys.readouterr().out
+
+
+def test_colagem_recusa_terminal_com_eco(monkeypatch):
+    import getpass
+    import warnings
+
+    def getpass_com_eco(prompt=""):
+        warnings.warn("eco ativo", getpass.GetPassWarning, stacklevel=2)
+        return "segredo"
+
+    monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_com_eco)
+    with pytest.raises(AuthError, match="não consegue ocultar"):
+        login_mod.oculto_padrao("Cole:\n- ")

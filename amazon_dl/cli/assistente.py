@@ -12,7 +12,6 @@ gravados e a retomada não repete o que já foi feito.
 
 from __future__ import annotations
 
-import getpass
 import os
 from collections.abc import Callable
 
@@ -86,7 +85,7 @@ def executar(
     perguntar: Perguntar = _perguntar,
     oculto: Callable[[str], str] | None = None,
 ) -> int:
-    oculto = oculto or getpass.getpass
+    oculto = oculto or login_mod.oculto_padrao
     settings = settings_mod.carregar(pasta)
     interativo_real = perguntar is _perguntar
     ap = apresentacao(settings.accent_color)

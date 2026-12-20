@@ -209,17 +209,22 @@ def registrar(
     )
     if status != 200:
         raise _erro_resposta("registro do aparelho", status)
-    sucesso = dados.get("response", {}).get("success", {})
-    tokens = sucesso.get("tokens", {}) if isinstance(sucesso, dict) else {}
-    bearer = tokens.get("bearer", {}) if isinstance(tokens, dict) else {}
-    access = str(bearer.get("access_token", "")) if isinstance(bearer, dict) else ""
-    refresh = str(bearer.get("refresh_token", "")) if isinstance(bearer, dict) else ""
-    if not access or not refresh:
+    resposta = dados.get("response")
+    sucesso = resposta.get("success") if isinstance(resposta, dict) else None
+    tokens = sucesso.get("tokens") if isinstance(sucesso, dict) else None
+    bearer = tokens.get("bearer") if isinstance(tokens, dict) else None
+    # Sem coerção: null/false/número não viram token "None"/"False".
+    access = bearer.get("access_token") if isinstance(bearer, dict) else None
+    refresh = bearer.get("refresh_token") if isinstance(bearer, dict) else None
+    if not (isinstance(access, str) and access) or not (
+        isinstance(refresh, str) and refresh
+    ):
         raise AuthError(
             "a Amazon respondeu ao registro sem os tokens esperados "
             "(formato ainda não verificado na conta real). Nada foi "
             "guardado; alternativa: amdl login --cookie"
         )
+    assert isinstance(tokens, dict) and isinstance(bearer, dict)
     try:
         expira_em = int(time.time()) + int(bearer.get("expires_in", 0))
     except (TypeError, ValueError):
@@ -228,8 +233,9 @@ def registrar(
     for item in tokens.get("website_cookies") or []:
         if isinstance(item, dict) and item.get("Name"):
             cookies_site.append((str(item["Name"]), str(item.get("Value", "")).replace('"', "")))
-    mac_dms = tokens.get("mac_dms", {}) if isinstance(tokens, dict) else {}
-    extensoes = sucesso.get("extensions", {}) if isinstance(sucesso, dict) else {}
+    mac_dms = tokens.get("mac_dms", {})
+    assert isinstance(sucesso, dict)
+    extensoes = sucesso.get("extensions", {})
     cliente = extensoes.get("customer_info", {}) if isinstance(extensoes, dict) else {}
     return auth.Sessao(
         cookie="; ".join(f"{nome}={valor}" for nome, valor in cookies_site),
@@ -271,11 +277,33 @@ def renovar(
     status, dados = (transporte or _post_json)(
         f"https://api.amazon.{sessao.regiao or 'com.br'}/auth/token", corpo
     )
-    if status != 200 or not dados.get("access_token"):
+    novo = dados.get("access_token")
+    if status != 200 or not (isinstance(novo, str) and novo):
         raise _erro_resposta("renovação do token", status)
-    sessao.access_token = str(dados["access_token"])
+    sessao.access_token = novo
     try:
         sessao.token_expira_em = int(time.time()) + int(dados.get("expires_in", 0))
     except (TypeError, ValueError):
         sessao.token_expira_em = None
+    return sessao
+
+
+def garantir_sessao(
+    pasta: str | None = None,
+    *,
+    transporte: Transporte | None = None,
+) -> auth.Sessao:
+    """Sessão pronta para uso autenticado: renova OAuth vencido e grava.
+
+    É o ponto que os comandos que usam a conta chamam; consultas
+    locais de estado (``auth``/``doctor``/home) não tocam a rede.
+    """
+    sessao = auth.carregar_sessao(pasta)
+    if sessao.metodo == "oauth" and sessao.refresh_token:
+        vencido = (
+            sessao.token_expira_em is None or sessao.token_expira_em <= int(time.time())
+        )
+        if vencido:
+            renovar(sessao, transporte=transporte)
+            auth.salvar_sessao(sessao, pasta)
     return sessao

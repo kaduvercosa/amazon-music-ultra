@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import getpass
 import json
 import os
 import platform
@@ -20,7 +19,7 @@ import sys
 import time
 
 from amazon_dl import __version__
-from amazon_dl.api import auth
+from amazon_dl.api import auth, oauth
 from amazon_dl.api.asin import parse_referencia
 from amazon_dl.api.cliente import ClienteAmazon
 from amazon_dl.biblioteca.local import (
@@ -306,7 +305,9 @@ def _settings(args: argparse.Namespace) -> settings_mod.Settings:
 
 
 def _cliente(args: argparse.Namespace, settings: settings_mod.Settings) -> ClienteAmazon:
-    return ClienteAmazon(cookie=auth.carregar_cookie(_pasta_perfil(args)), region=settings.region)
+    # Uso autenticado: OAuth vencido renova e grava antes de usar.
+    sessao = oauth.garantir_sessao(_pasta_perfil(args))
+    return ClienteAmazon(cookie=sessao.cookie, region=settings.region)
 
 
 def _aplicar_flags(args: argparse.Namespace, settings: settings_mod.Settings) -> None:
@@ -414,7 +415,6 @@ def _cmd_login(args: argparse.Namespace) -> int:
         arquivo=args.arquivo,
         regiao_forcada=args.regiao,
         metodo="cookie" if getattr(args, "cookie", False) else "oauth",
-        oculto=getpass.getpass,
     )
     if regiao and regiao != settings.region:
         settings.region = regiao

@@ -17,6 +17,7 @@ com a alternativa do cookie oferecida se a Amazon recusar.
 from __future__ import annotations
 
 import getpass
+import warnings
 from collections.abc import Callable
 
 from amazon_dl.api import auth, oauth
@@ -25,6 +26,27 @@ from amazon_dl.ui.apresentacao import apresentacao
 
 Perguntar = Callable[[str], str]
 Oculto = Callable[[str], str]
+
+
+def oculto_padrao(prompt: str) -> str:
+    """Colagem oculta de verdade: sem eco desligável, recusa colar.
+
+    ``getpass`` avisa com ``GetPassWarning`` quando não consegue
+    desligar o eco e aceita a colagem visível mesmo assim. Segredo
+    (URL com código, cookie) não pode aparecer na tela: nesse caso
+    erro claro em vez de colagem exposta.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass(prompt)
+        except getpass.GetPassWarning as exc:
+            raise AuthError(
+                "este terminal não consegue ocultar a colagem, então nada "
+                "foi pedido para não expor o segredo na tela. Rode num "
+                "terminal interativo ou use a alternativa: "
+                "amdl login --arquivo cookies.txt"
+            ) from exc
 
 
 def instrucoes_cookie(regiao: str = "com.br") -> list[str]:
@@ -180,7 +202,7 @@ def executar_login(
     cookie na hora em vez de deixar o usuário sem caminho.
     """
     perguntar = perguntar or input
-    oculto = oculto or getpass.getpass
+    oculto = oculto or oculto_padrao
     estado = auth.estado_login(pasta)
     if estado.get("logado") and not arquivo:
         ap = apresentacao(accent)
@@ -225,6 +247,9 @@ def executar_login(
                     "Tentar a alternativa por cookie agora? [s/N]:\n- "
                 ).strip().lower()
                 if resposta not in ("s", "sim", "y", "yes"):
+                    if permitir_pular:
+                        print("Seguindo sem login. Depois é só rodar: amdl login")
+                        return False, regiao
                     raise
                 sessao = _fluxo_cookie(regiao, accent, permitir_pular, perguntar, oculto)
         if sessao is None:
