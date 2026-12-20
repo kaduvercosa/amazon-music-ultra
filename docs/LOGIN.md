@@ -30,11 +30,13 @@ amdl login
    tela nem no histórico do terminal; só surgem pontinhos conforme
    ela chega) e o programa pega só o código de autorização de dentro
    da URL. A leitura aceita a URL longa em pedaços e até com quebra
-   de linha no meio, tentando o terminal onde você digita antes do
-   `/dev/tty` (que no a-Shell recusou o modo cru com
-   `[Errno 9] Bad file descriptor` no aparelho real); se nenhum
-   terminal aceitar a leitura oculta, o erro nomeia a alternativa
-   (`--arquivo`) em vez de mostrar o Errno cru. Nunca cole essa URL em
+   de linha no meio. No a-Shell não há terminal de verdade (o stdin
+   é um pipe somente leitura): o prompt e os pontinhos vão para o
+   stderr, nunca para o canal de leitura, e a colagem chega numa
+   rajada só, igual pelo teclado interno ou externo. Se nenhum
+   caminho oculto existir, o programa avisa na tela e lê a colagem
+   visível, em vez de recusar e deixar o login impossível; apague a
+   tela depois nesse caso. Nunca cole essa URL em
    outro lugar (chat, nota): ela traz o código da sua conta.
 
 O programa troca o código da URL por tokens, registra o aparelho e

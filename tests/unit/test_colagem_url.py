@@ -34,9 +34,47 @@ URL_LONGA_FALSA = (
 )
 
 
+class _StderrPipe:
+    """stderr falso com fileno de pipe, para capturar prompt/pontinhos."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+
+    def fileno(self) -> int:
+        return self._fd
+
+    def write(self, texto: str) -> int:
+        return os.write(self._fd, texto.encode())
+
+    def flush(self) -> None:
+        pass
+
+
+def _drenar(fd: int) -> bytes:
+    os.set_blocking(fd, False)
+    partes = b""
+    try:
+        while True:
+            trecho = os.read(fd, 4096)
+            if not trecho:
+                break
+            partes += trecho
+    except OSError:
+        pass
+    return partes
+
+
 def _colar(pedacos: list[bytes | float]) -> tuple[str, bytes]:
-    """Roda a leitura oculta num pty, colando os pedaços dados."""
+    """Roda a leitura oculta num pty, colando os pedaços dados.
+
+    Prompt e pontinhos vão para o stderr (nunca para o fd de
+    leitura, que no a-Shell é pipe somente leitura), então o
+    mostrado é capturado de um pipe de stderr somado ao pty.
+    """
     mestre, escravo = os.openpty()
+    err_leitura, err_escrita = os.pipe()
+    stderr_anterior = login_mod.sys.stderr
+    login_mod.sys.stderr = _StderrPipe(err_escrita)  # type: ignore[assignment]
     resultado: dict[str, object] = {}
 
     def leitor() -> None:
@@ -47,15 +85,15 @@ def _colar(pedacos: list[bytes | float]) -> tuple[str, bytes]:
 
     fio = threading.Thread(target=leitor, daemon=True)
     fio.start()
-    # Espera o prompt: só então o terminal já está em modo cru e a
-    # colagem não fica presa no buffer canônico anterior.
+    # Espera o prompt no stderr: só então o terminal já está em modo
+    # cru e a colagem não fica presa no buffer canônico anterior.
     import select
 
     mostrado_inicial = b""
     while b"- " not in mostrado_inicial:
-        prontos, _, _ = select.select([mestre], [], [], 5)
+        prontos, _, _ = select.select([err_leitura], [], [], 5)
         assert prontos, "prompt da colagem não apareceu"
-        mostrado_inicial += os.read(mestre, 4096)
+        mostrado_inicial += os.read(err_leitura, 4096)
     for pedaco in pedacos:
         if isinstance(pedaco, float):
             import time
@@ -65,19 +103,12 @@ def _colar(pedacos: list[bytes | float]) -> tuple[str, bytes]:
             os.write(mestre, pedaco)
     fio.join(timeout=10)
     assert not fio.is_alive(), "leitura da colagem travou"
-    # Drena o que o terminal mostrou (prompt e pontinhos, sem segredo).
-    os.set_blocking(mestre, False)
-    mostrado = mostrado_inicial
-    try:
-        while True:
-            trecho = os.read(mestre, 4096)
-            if not trecho:
-                break
-            mostrado += trecho
-    except OSError:
-        pass
+    login_mod.sys.stderr = stderr_anterior
+    mostrado = mostrado_inicial + _drenar(err_leitura) + _drenar(mestre)
     os.close(mestre)
     os.close(escravo)
+    os.close(err_leitura)
+    os.close(err_escrita)
     if "erro" in resultado:
         raise resultado["erro"]  # type: ignore[misc]
     return str(resultado["texto"]), mostrado
@@ -201,6 +232,8 @@ def test_oculto_tenta_proximo_candidato_quando_um_recusa_termios(monkeypatch):
         "_candidatos_tty",
         lambda: [(leitura, True), (escravo, False)],
     )
+    err_leitura, err_escrita = os.pipe()
+    monkeypatch.setattr(login_mod.sys, "stderr", _StderrPipe(err_escrita))
     resultado: dict[str, object] = {}
 
     def leitor() -> None:
@@ -215,9 +248,9 @@ def test_oculto_tenta_proximo_candidato_quando_um_recusa_termios(monkeypatch):
 
     mostrado = b""
     while b"- " not in mostrado:
-        prontos, _, _ = select.select([mestre], [], [], 5)
+        prontos, _, _ = select.select([err_leitura], [], [], 5)
         assert prontos, "prompt da colagem não apareceu"
-        mostrado += os.read(mestre, 4096)
+        mostrado += os.read(err_leitura, 4096)
     os.write(mestre, URL_LONGA_FALSA.encode() + b"\r")
     fio.join(timeout=10)
     assert not fio.is_alive(), "leitura da colagem travou"
@@ -229,19 +262,120 @@ def test_oculto_tenta_proximo_candidato_quando_um_recusa_termios(monkeypatch):
     assert oauth.extrair_codigo(str(resultado["texto"])) == CODIGO_FALSO
 
 
-def test_oculto_sem_candidato_e_getpass_quebrado_erro_claro(monkeypatch):
+def test_oculto_sem_caminho_oculto_degrada_visivel_avisando(monkeypatch, capsys):
     # Nenhum candidato aceita modo cru e o getpass também quebra com
-    # OSError: erro claro nomeando a alternativa, sem Errno cru.
+    # OSError: em vez de recusar e deixar o login impossível, degrada
+    # para leitura visível avisando antes na tela (stderr).
+    import io
+
     monkeypatch.setattr(login_mod, "_candidatos_tty", lambda: [])
 
     def getpass_quebrado(prompt=""):
         raise OSError(9, "Bad file descriptor")
 
     monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_quebrado)
-    with pytest.raises(AuthError, match="não aceitou a leitura oculta") as info:
+    # stderr redirecionado (StringIO, sem tty): o aviso tem que ir
+    # para o stdout, onde a pessoa vê, não sumir no redirecionamento.
+    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO(URL_LONGA_FALSA + "\n\n"))
+    monkeypatch.setattr(login_mod.sys, "stderr", io.StringIO())
+    texto = login_mod.oculto_padrao("Cole:\n- ")
+    assert oauth.extrair_codigo(texto) == CODIGO_FALSO
+    aviso = capsys.readouterr().out
+    assert "vai" in aviso and "aparecer na tela" in aviso
+    assert "--arquivo" in aviso
+    assert CODIGO_FALSO not in aviso  # aviso não ecoa o segredo
+
+
+def test_oculto_visivel_sem_eco_desligavel_e_eof(monkeypatch):
+    # getpass avisa que não desliga o eco: degrada visível avisando;
+    # EOF na leitura visível continua EOF, não colagem vazia.
+    import getpass as getpass_mod
+    import io
+
+    monkeypatch.setattr(login_mod, "_candidatos_tty", lambda: [])
+
+    def getpass_visivel(prompt=""):
+        raise getpass_mod.GetPassWarning("eco ligado")
+
+    monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_visivel)
+    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(login_mod.sys, "stderr", io.StringIO())
+    with pytest.raises(EOFError):
         login_mod.oculto_padrao("Cole:\n- ")
-    assert "Errno" not in str(info.value)
-    assert "--arquivo" in str(info.value)
+
+
+def test_colagem_visivel_multilinha_nao_trunca(monkeypatch, capsys):
+    # Regressão do review: na leitura visível, cookie/URL com quebra
+    # de linha no meio era truncado na primeira linha e o fragmento
+    # substituía a sessão anterior. Linha vazia conclui a colagem.
+    import io
+
+    monkeypatch.setattr(login_mod, "_candidatos_tty", lambda: [])
+
+    def getpass_quebrado(prompt=""):
+        raise OSError(9, "Bad file descriptor")
+
+    monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_quebrado)
+    colado = "session-id=falso;\nat-main=valor-falso\n\n"
+    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO(colado))
+    monkeypatch.setattr(login_mod.sys, "stderr", io.StringIO())
+    texto = login_mod.oculto_padrao("Cole:\n- ")
+    assert texto == "session-id=falso;\nat-main=valor-falso"
+    assert "linha" in capsys.readouterr().out  # instrução de concluir
+
+
+def test_colagem_no_ashell_simulado_stdin_pipe_somente_leitura(monkeypatch):
+    # Regressão do aparelho real (diagnóstico no fonte do a-Shell):
+    # sem PTY, stdin é pipe somente leitura com isatty virtual e
+    # termios simulado (tcgetattr inventa flags e liga o modo
+    # interativo sem eco; tcsetattr é no-op); /dev/tty recusa. A
+    # colagem chega numa rajada só, igual nos dois teclados. O leitor
+    # escrevia o prompt no próprio fd de leitura, falhava e
+    # descartava o candidato antes de ler qualquer byte: "não aceita
+    # colar". Prompt/pontinhos no stderr resolvem.
+    import termios
+
+    leitura, escrita = os.pipe()
+    err_leitura, err_escrita = os.pipe()
+    os.write(escrita, URL_LONGA_FALSA.encode() + b"\r")
+
+    class _StdinFalso:
+        def fileno(self):
+            return leitura
+
+    def tcgetattr_simulado(fd):
+        return [0, 0, 0, termios.ECHO | termios.ICANON | termios.ISIG, 0, 0, [0] * 32]
+
+    def open_sem_tty(path, flags, *args, **kwargs):
+        if path == "/dev/tty":
+            raise OSError(9, "Bad file descriptor")
+        return os_open_real(path, flags, *args, **kwargs)
+
+    os_open_real = os.open
+    monkeypatch.setattr(login_mod.sys, "stdin", _StdinFalso())
+    monkeypatch.setattr(login_mod.sys, "stderr", _StderrPipe(err_escrita))
+    monkeypatch.setattr(os, "isatty", lambda fd: True)
+    monkeypatch.setattr(os, "open", open_sem_tty)
+    monkeypatch.setattr(termios, "tcgetattr", tcgetattr_simulado)
+    monkeypatch.setattr(termios, "tcsetattr", lambda *args: None)
+
+    def getpass_proibido(prompt=""):
+        raise AssertionError("getpass não devia ser chamado: stdin aceita")
+
+    monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_proibido)
+    try:
+        texto = login_mod.oculto_padrao("Cole a URL final aqui (oculto) e aperte Enter:\n- ")
+    finally:
+        os.close(escrita)
+        os.close(leitura)
+        os.close(err_escrita)
+    mostrado = _drenar(err_leitura)
+    os.close(err_leitura)
+    assert texto == URL_LONGA_FALSA
+    assert oauth.extrair_codigo(texto) == CODIGO_FALSO
+    assert b"- " in mostrado  # prompt chegou pelo stderr
+    assert "•".encode() in mostrado  # pontinhos também
+    assert CODIGO_FALSO.encode() not in mostrado
 
 
 def test_candidatos_stdin_primeiro(monkeypatch):
@@ -286,6 +420,8 @@ def test_stdin_somente_leitura_nao_trunca_colagem_longa(monkeypatch):
         lambda: [(somente_leitura, False), (gravavel, True)],
     )
     longo = "session-id=falso; at-main=" + "x" * 5000
+    err_leitura, err_escrita = os.pipe()
+    monkeypatch.setattr(login_mod.sys, "stderr", _StderrPipe(err_escrita))
     resultado: dict[str, object] = {}
 
     def leitor() -> None:
@@ -300,9 +436,9 @@ def test_stdin_somente_leitura_nao_trunca_colagem_longa(monkeypatch):
 
     mostrado = b""
     while b"- " not in mostrado:
-        prontos, _, _ = select.select([mestre], [], [], 5)
+        prontos, _, _ = select.select([err_leitura], [], [], 5)
         assert prontos, "prompt da colagem não apareceu"
-        mostrado += os.read(mestre, 4096)
+        mostrado += os.read(err_leitura, 4096)
     os.write(mestre, longo.encode() + b"\r")
     fio.join(timeout=10)
     assert not fio.is_alive(), "leitura da colagem travou"
