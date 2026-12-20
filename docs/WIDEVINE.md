@@ -15,11 +15,29 @@ programa precisa de duas coisas além do login:
    pip install pywidevine
    ```
 
-2. Um **CDM Widevine seu**, no formato `.wvd`, configurado assim:
+2. Um **CDM Widevine seu**, no formato `.wvd`. O caminho mais
+   simples no iPhone/iPad: **coloque o arquivo na pasta Documents**
+   do a-Shell (pelo app Arquivos, por exemplo) e rode:
+
+   ```bash
+   amdl doctor   # descobre o .wvd, registra o caminho e confere
+   ```
+
+   A descoberta procura, nesta ordem: pasta de config
+   (`Documents/.amazon-music-ultra`), `Documents/amazon-music-ultra`,
+   a raiz de `Documents`, as subpastas `widevine`/`cdm` e as demais
+   subpastas imediatas de `Documents` (nunca a pasta de downloads).
+   O caminho achado é gravado em `widevine_cdm` no `config.ini`
+   (`Documents/.amazon-music-ultra/config.ini`, junto das
+   credenciais em `credentials.json`), e os downloads seguintes
+   puxam dele direto. Se o arquivo mudar de lugar, basta ele voltar
+   para `Documents`: a descoberta corrige o caminho sozinha.
+
+   Também dá para apontar manualmente, e o configurado existente
+   sempre vence a descoberta:
 
    ```bash
    amdl config set widevine_cdm /caminho/para/seu-aparelho.wvd
-   amdl doctor   # confere extra + CDM
    ```
 
 ## O que é o .wvd
@@ -39,10 +57,14 @@ erro nomeando o que falta.
 - **Nunca envie o arquivo em chat, e-mail ou repositório** — nem para
   mim, nem para ninguém. O programa nunca pede o conteúdo dele; só o
   caminho local.
-- Este projeto **não embute nem baixa CDM de terceiro**. O arquivo
+- Este projeto **não embute nem baixa CDM de terceiro** e **não
+  cria um `.wvd` a partir do login**: o arquivo é credencial de
+  aparelho Widevine provisionado, não nasce da conta Amazon. Ele
   tem de ser seu, obtido do seu próprio aparelho/conta pelos meios
   que você já usa para os outros programas. Se você ainda não tem um,
   o download fica pendente dessa etapa — o resto do programa funciona.
+- A descoberta em `Documents` só olha nome/tamanho/data dos
+  arquivos `.wvd`; o conteúdo nunca é exibido nem sai do aparelho.
 
 ## Como o download usa
 
@@ -56,7 +78,9 @@ sempre a real da faixa entregue.
 Erros comuns:
 
 - `extra [widevine] não instalado` → instale o extra acima.
-- `CDM Widevine não configurado` → rode o `config set` acima.
-- `CDM Widevine não encontrado: <caminho>` → confira o caminho
-  (no a-Shell, ele precisa estar dentro da pasta do app).
+- `CDM Widevine não achado` → coloque o `.wvd` em `Documents` e
+  rode `amdl doctor`, ou use o `config set` acima.
+- `CDM Widevine não encontrado: <caminho>` → o configurado sumiu;
+  coloque o arquivo em `Documents` que a descoberta corrige, ou
+  confira o caminho (no a-Shell, dentro da pasta do app).
 - `não consegui ler o CDM` → o arquivo não é um `.wvd` válido.

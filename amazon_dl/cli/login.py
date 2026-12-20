@@ -607,8 +607,8 @@ def executar_login(
         ]
         linhas = [
             "Tokens guardados neste aparelho, valor nunca exibido.",
-            "Para baixar, configure o seu CDM Widevine:",
-            "amdl config set widevine_cdm <arquivo.wvd> (docs/WIDEVINE.md)",
+            "Para baixar, coloque seu CDM Widevine (.wvd) em Documents:",
+            "a descoberta é automática (docs/WIDEVINE.md)",
             "Próximo passo: amdl doctor",
         ]
     else:

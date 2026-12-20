@@ -41,6 +41,7 @@ from amazon_dl.biblioteca.local import (
 )
 from amazon_dl.cli import assistente
 from amazon_dl.cli import login as login_mod
+from amazon_dl.configuracao import paths as paths_mod
 from amazon_dl.configuracao import settings as settings_mod
 from amazon_dl.configuracao.constants import QUALITY_LABELS, QUALITY_NAMES
 from amazon_dl.downloads import widevine
@@ -1006,8 +1007,20 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
          "sessão guardada" if estado.get("logado") else "sem login — rode: amdl login"),
         ("ok" if settings.region else "aviso", "Região",
          settings.region or "não definida — defina no amdl login"),
-        ("aviso" if "não" in widevine.estado(settings.widevine_cdm) else "ok",
-         "Widevine", widevine.estado(settings.widevine_cdm)),
+        ("ok" if os.path.isfile(settings_mod.caminho_config(pasta)) else "aviso",
+         "Configuração",
+         settings_mod.caminho_config(pasta)
+         + ("" if os.path.isfile(settings_mod.caminho_config(pasta))
+            else " (ainda não existe)")),
+        ("ok" if os.path.isfile(paths_mod.caminho_credenciais(pasta)) else "aviso",
+         "Credenciais",
+         paths_mod.caminho_credenciais(pasta)
+         + (" (sessão guardada, valor nunca exibido)"
+            if os.path.isfile(paths_mod.caminho_credenciais(pasta))
+            else " (ainda não existe — rode: amdl login)")),
+        ("aviso" if "não" in widevine.estado(settings.widevine_cdm, settings.widevine_origem)
+         else "ok",
+         "Widevine", widevine.estado(settings.widevine_cdm, settings.widevine_origem)),
         ("ok" if os.path.isdir(settings.directory) else "aviso", "Pasta de download",
          settings.directory + ("" if os.path.isdir(settings.directory) else " (ainda não existe)")),
         ("ok", "Qualidade pedida",

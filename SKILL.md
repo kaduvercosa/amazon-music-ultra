@@ -109,4 +109,12 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
 - 2026-12-20: colagem da URL final em modo cru (queixa: colar no terminal do a-Shell sempre bugava; preferência dele: URL mesmo, programa pega o código).
 - 2026-12-20: login sem Errno 9 no a-Shell (stdin antes do /dev/tty, fallback entre candidatos) + ponte local do accent_color igual aos irmãos (queixas no aparelho real: `[Errno 9] Bad file descriptor` após a região; `accent_color = red` bloqueando login e config set).
 - 2026-12-20: colagem aceita no a-Shell (prompt/pontinhos no stderr, nunca no fd de leitura; degradação visível avisada sem caminho oculto) -- queixa no aparelho real: colar a URL não era aceito em nenhum teclado. Login confirmado no aparelho real na sequência.
+- 2026-12-20: caminhos no Documents + descoberta do .wvd (pedido:
+  guardar credenciais e puxar o caminho do .wvd a partir do
+  Documents, como o paths.py do qobuz; ele não cria o .wvd --
+  credencial Widevine não nasce do login): `configuracao/paths.py`
+  concentra eh_ios/Documents/config/credenciais/normalização iOS,
+  descoberta em Documents/subpastas com registro automático em
+  `widevine_cdm`, doctor com config/credenciais/origem do CDM sem
+  segredo. Pendente: confirmação no aparelho real.
 - 2026-12-20: download igual ao amzdl (metadados/manifesto assinados, PSSH, chave Widevine com .wvd do usuário, CENC/remux puros, tags/capa/.lrc, pool/visual/qualidade real, docs/WIDEVINE.md); search/lucky/sync-playlist/export/import/retry/letra pela conta reais. Pendente: validação na conta real com o .wvd do dono.

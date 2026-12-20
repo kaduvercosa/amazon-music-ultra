@@ -28,15 +28,24 @@ def extra_instalado() -> bool:
     return importlib.util.find_spec("pywidevine") is not None
 
 
-def estado(cdm: str = "") -> str:
-    """Resumo honesto para doctor/home, sem prometer o que não há."""
+def estado(cdm: str = "", origem: str = "") -> str:
+    """Resumo honesto para doctor/home, sem prometer o que não há.
+
+    Mostra o caminho do ``.wvd`` (nunca o conteúdo) e se ele veio da
+    configuração ou da descoberta automática em Documents.
+    """
     if not extra_instalado():
         return "extra [widevine] não instalado"
     if not cdm:
-        return "extra instalado, CDM não configurado (widevine_cdm)"
+        return (
+            "extra instalado, CDM não achado: coloque seu .wvd em "
+            "Documents (descoberta automática) ou amdl config set "
+            "widevine_cdm <arquivo.wvd>"
+        )
     if not os.path.isfile(os.path.expanduser(cdm)):
-        return f"CDM não encontrado: {cdm}"
-    return "extra e CDM presentes (chave sai do seu .wvd; docs/WIDEVINE.md)"
+        return f"CDM não encontrado: {cdm} (coloque o .wvd em Documents)"
+    de_onde = "descoberto em Documents" if origem == "descoberto" else "configurado"
+    return f"extra e CDM presentes ({de_onde}: {cdm}; docs/WIDEVINE.md)"
 
 
 def exigir(cdm: str = "") -> None:
@@ -48,13 +57,15 @@ def exigir(cdm: str = "") -> None:
         )
     if not cdm:
         raise WidevineIndisponivelError(
-            "CDM Widevine não configurado: amdl config set widevine_cdm "
+            "CDM Widevine não achado: coloque seu .wvd em Documents "
+            "(descoberta automática) ou amdl config set widevine_cdm "
             "<arquivo.wvd> (o que é e como conseguir: docs/WIDEVINE.md)"
         )
     if not os.path.isfile(os.path.expanduser(cdm)):
         raise WidevineIndisponivelError(
             f"CDM Widevine não encontrado: {cdm} "
-            "(confira o caminho em widevine_cdm; docs/WIDEVINE.md)"
+            "(coloque o .wvd em Documents ou confira widevine_cdm; "
+            "docs/WIDEVINE.md)"
         )
 
 

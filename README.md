@@ -39,7 +39,10 @@ amdl
 Núcleo 100% Python puro: instala no a-Shell sem compilar nada. Sem o
 extra Widevine o programa abre, configura, faz login, busca e
 diagnostica; só o download protegido falha, com erro nomeando o que
-falta. Para baixar, configure o seu CDM:
+falta. Para baixar, coloque o seu CDM (`.wvd`) na pasta Documents
+do a-Shell: a descoberta é automática e o caminho fica registrado
+(config e credenciais moram em `Documents/.amazon-music-ultra`).
+Também dá para apontar com
 `amdl config set widevine_cdm <arquivo.wvd>` (o que é e segurança:
 [docs/WIDEVINE.md](docs/WIDEVINE.md)).
 
