@@ -81,6 +81,7 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
     cru[6][termios.VTIME] = 0
     caracteres: list[str] = []
     pontos = 0
+    em_colagem_sinalizada = False
     decodificador = codecs.getincrementaldecoder("utf-8")("replace")
     pendente = ""
     try:
@@ -99,32 +100,40 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
                 indice += 1
                 if char == "\x1b":
                     # Sequência do terminal (colagem sinalizada, setas):
-                    # consome até a letra final e ignora; o fim da
-                    # colagem sinalizada conclui como um Enter.
+                    # consome a sequência inteira e ignora; o fim da
+                    # colagem sinalizada conclui como um Enter. Sequência
+                    # partida entre rajadas espera o resto, para o
+                    # marcador não vazar para dentro do texto colado.
                     resto = texto[indice:]
-                    if 0 < len(resto) < len("[200~") and (
-                        "[200~".startswith(resto) or "[201~".startswith(resto)
-                    ):
-                        # Marcador partido entre rajadas: espera o resto.
-                        pendente = "\x1b" + resto
-                        indice = len(texto)
-                        break
                     if resto.startswith("[201~"):
+                        em_colagem_sinalizada = False
                         concluiu = True
                         indice += len("[201~")
                         break
                     if resto.startswith("[200~"):
+                        em_colagem_sinalizada = True
                         indice += len("[200~")
                         continue
-                    fim = 0
-                    while fim < len(resto) and not ("@" <= resto[fim] <= "~"):
-                        fim += 1
-                    indice += min(fim + 1, len(resto))
+                    if not resto or resto[0] in "[O":
+                        # CSI (ESC [ parâmetros final) ou SS3 (ESC O final).
+                        fim = 1
+                        while fim < len(resto) and "0" <= resto[fim] <= "?":
+                            fim += 1
+                        while fim < len(resto) and " " <= resto[fim] <= "/":
+                            fim += 1
+                        if fim >= len(resto):
+                            pendente = "\x1b" + resto
+                            indice = len(texto)
+                            break
+                        indice += fim + 1
+                        continue
                     continue
                 if char in ("\r", "\n"):
-                    # Quebra no meio da rajada é continuação da colagem;
-                    # Enter de verdade é o que não traz nada atrás.
-                    if indice < len(texto):
+                    # Dentro da colagem sinalizada, quebra é do texto
+                    # colado, mesmo com pausa depois dela. Fora dela,
+                    # quebra no meio da rajada é continuação; Enter de
+                    # verdade é o que não traz nada atrás.
+                    if em_colagem_sinalizada or indice < len(texto):
                         continue
                     prontos, _, _ = select.select([fd], [], [], _ESPERA_CONTINUACAO)
                     if prontos:

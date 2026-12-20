@@ -34,7 +34,7 @@ URL_LONGA_FALSA = (
 )
 
 
-def _colar(pedacos: list[bytes]) -> tuple[str, bytes]:
+def _colar(pedacos: list[bytes | float]) -> tuple[str, bytes]:
     """Roda a leitura oculta num pty, colando os pedaços dados."""
     mestre, escravo = os.openpty()
     resultado: dict[str, object] = {}
@@ -57,7 +57,12 @@ def _colar(pedacos: list[bytes]) -> tuple[str, bytes]:
         assert prontos, "prompt da colagem não apareceu"
         mostrado_inicial += os.read(mestre, 4096)
     for pedaco in pedacos:
-        os.write(mestre, pedaco)
+        if isinstance(pedaco, float):
+            import time
+
+            time.sleep(pedaco)
+        else:
+            os.write(mestre, pedaco)
     fio.join(timeout=10)
     assert not fio.is_alive(), "leitura da colagem travou"
     # Drena o que o terminal mostrou (prompt e pontinhos, sem segredo).
@@ -101,6 +106,33 @@ def test_colagem_sinalizada_do_terminal():
     bruto = b"\x1b[200~" + URL_LONGA_FALSA.encode() + b"\x1b[201~"
     texto, _ = _colar([bruto])
     assert texto == URL_LONGA_FALSA
+
+
+def test_colagem_sinalizada_com_quebra_e_pausa_nao_trunca():
+    # Regressão do review: pausa maior que a espera de continuação
+    # dentro da colagem sinalizada não pode concluir antes do fim.
+    meio = len(URL_LONGA_FALSA) // 2
+    pedacos: list[bytes | float] = [
+        b"\x1b[200~" + URL_LONGA_FALSA[:meio].encode() + b"\r\n",
+        login_mod._ESPERA_CONTINUACAO + 0.3,
+        URL_LONGA_FALSA[meio:].encode() + b"\x1b[201~",
+    ]
+    texto, _ = _colar(pedacos)
+    assert oauth.extrair_codigo(texto) == CODIGO_FALSO
+
+
+def test_marcador_de_fim_partido_nao_entra_na_url():
+    for pedacos in (
+        [b"\x1b[200~" + URL_LONGA_FALSA.encode(), b"\x1b", b"[201~"],
+        [b"\x1b[200~" + URL_LONGA_FALSA.encode() + b"\x1b[20", b"1~"],
+    ):
+        texto, _ = _colar(list(pedacos))
+        assert texto == URL_LONGA_FALSA
+
+
+def test_setas_nao_inserem_letras():
+    texto, _ = _colar([b"ab\x1b[Ac\x1bOBd\x1b[1;5Ae\r"])
+    assert texto == "abcde"
 
 
 def test_backspace_corrige_e_enter_conclui():
