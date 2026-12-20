@@ -64,22 +64,16 @@ def _candidatos_tty() -> list[tuple[int, bool]]:
     EBADF no aparelho real, então ele não pode ser a única opção.
     O ``/dev/tty`` continua
     como candidato para stdin redirecionado. Mesmo aparelho dos dois
-    lados entra uma vez só.
+    lados entra duas vezes de propósito: identidade de dispositivo
+    não garante os mesmos direitos -- com stdin aberto somente
+    leitura (``< /dev/tty``), só o ``/dev/tty`` reaberto em
+    ``O_RDWR`` consegue escrever prompt/pontinhos; descartá-lo pela
+    deduplicação jogava a colagem longa no getpass canônico, que
+    trunca no limite de linha e podia gravar cookie cortado.
     """
     candidatos: list[tuple[int, bool]] = []
-    vistos: set[tuple[int, int]] = set()
 
     def _adicionar(fd: int, fechar: bool) -> None:
-        try:
-            info = os.fstat(fd)
-            chave = (info.st_dev, info.st_rdev)
-        except OSError:
-            chave = (fd, fd)
-        if chave in vistos:
-            if fechar:
-                os.close(fd)
-            return
-        vistos.add(chave)
         candidatos.append((fd, fechar))
 
     try:
@@ -264,12 +258,14 @@ def oculto_padrao(prompt: str) -> str:
         candidatos: list[tuple[int, bool]] = []
     else:
         candidatos = _candidatos_tty()
-    for fd, fechar in candidatos:
-        try:
-            return _ler_oculto_tty(fd, prompt)
-        except _TerminalSemModoCru:
-            continue  # próximo candidato; nada foi lido ainda
-        finally:
+    try:
+        for fd, _fechar in candidatos:
+            try:
+                return _ler_oculto_tty(fd, prompt)
+            except _TerminalSemModoCru:
+                continue  # próximo candidato; nada foi lido ainda
+    finally:
+        for fd, fechar in candidatos:
             if fechar:
                 os.close(fd)
     with warnings.catch_warnings():

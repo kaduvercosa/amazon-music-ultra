@@ -267,3 +267,48 @@ def test_candidatos_stdin_primeiro(monkeypatch):
         # outro_escravo foi "aberto" pelo candidato: fechar é de quem
         # consome; aqui fechamos para não vazar descritor no teste.
         os.close(outro_escravo)
+
+
+def test_stdin_somente_leitura_nao_trunca_colagem_longa(monkeypatch):
+    # Regressão do review: stdin aberto somente leitura (< /dev/tty)
+    # e o mesmo aparelho reaberto gravável são candidatos distintos.
+    # Descartar o gravável pela identidade do dispositivo jogava a
+    # colagem no getpass canônico, que trunca acima do limite de
+    # linha -- cookie cortado no meio ainda passava na validação e
+    # substituía a sessão anterior.
+    mestre, escravo = os.openpty()
+    nome_escravo = os.ttyname(escravo)
+    somente_leitura = os.open(nome_escravo, os.O_RDONLY)
+    gravavel = os.open(nome_escravo, os.O_RDWR)
+    monkeypatch.setattr(
+        login_mod,
+        "_candidatos_tty",
+        lambda: [(somente_leitura, False), (gravavel, True)],
+    )
+    longo = "session-id=falso; at-main=" + "x" * 5000
+    resultado: dict[str, object] = {}
+
+    def leitor() -> None:
+        try:
+            resultado["texto"] = login_mod.oculto_padrao("Cole:\n- ")
+        except BaseException as exc:  # noqa: BLE001 - o teste relança
+            resultado["erro"] = exc
+
+    fio = threading.Thread(target=leitor, daemon=True)
+    fio.start()
+    import select
+
+    mostrado = b""
+    while b"- " not in mostrado:
+        prontos, _, _ = select.select([mestre], [], [], 5)
+        assert prontos, "prompt da colagem não apareceu"
+        mostrado += os.read(mestre, 4096)
+    os.write(mestre, longo.encode() + b"\r")
+    fio.join(timeout=10)
+    assert not fio.is_alive(), "leitura da colagem travou"
+    os.close(mestre)
+    os.close(escravo)
+    os.close(somente_leitura)
+    if "erro" in resultado:
+        raise resultado["erro"]  # type: ignore[misc]
+    assert resultado["texto"] == longo
