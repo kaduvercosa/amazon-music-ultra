@@ -250,7 +250,7 @@ def test_assistente_segue_sem_login_se_oauth_recusado(pasta_config, capsys):
     assert "Seguindo sem login" in capsys.readouterr().out
 
 
-def test_colagem_sem_ocultar_degrada_visivel_avisando(monkeypatch):
+def test_colagem_sem_ocultar_degrada_visivel_avisando(monkeypatch, capsys):
     import getpass
     import io
     import warnings
@@ -264,11 +264,10 @@ def test_colagem_sem_ocultar_degrada_visivel_avisando(monkeypatch):
     # leitura visível avisando antes na tela.
     monkeypatch.setattr(login_mod, "_candidatos_tty", lambda: [])
     monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_com_eco)
-    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO("colado-visivel\n"))
-    tela = io.StringIO()
-    monkeypatch.setattr(login_mod.sys, "stderr", tela)
+    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO("colado-visivel\n\n"))
+    monkeypatch.setattr(login_mod.sys, "stderr", io.StringIO())
     assert login_mod.oculto_padrao("Cole:\n- ") == "colado-visivel"
-    assert "aparecer na tela" in tela.getvalue()
+    assert "aparecer na tela" in capsys.readouterr().out
 
 
 def test_renovacao_nao_sobrescreve_login_mais_recente(pasta_config):

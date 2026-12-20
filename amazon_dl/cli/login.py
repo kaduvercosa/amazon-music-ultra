@@ -276,6 +276,26 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
     return "".join(caracteres)
 
 
+def _mostrar_na_tela(texto: str) -> None:
+    """Aviso/prompt da colagem visível onde a pessoa realmente vê.
+
+    Com o stderr redirecionado, avisar só nele escondia o aviso de
+    quem cola com eco ativo -- credencial exposta sem saber. Se o
+    stderr não é terminal, o aviso vai para o stdout, onde o resto
+    da interface já aparece.
+    """
+    try:
+        if os.isatty(sys.stderr.fileno()):
+            _mostrar(texto)
+            return
+    except (AttributeError, OSError, ValueError):
+        pass
+    try:
+        print(texto, end="", flush=True)
+    except (OSError, ValueError):
+        _mostrar(texto)
+
+
 def _ler_visivel(prompt: str) -> str:
     """Último recurso: colagem visível, avisada antes na tela.
 
@@ -283,26 +303,48 @@ def _ler_visivel(prompt: str) -> str:
     cru e o getpass sem conseguir desligar o eco ou quebrando no
     descritor). Recusar aqui deixava o login impossível no aparelho
     real; degradar avisando é melhor que travar -- a pessoa decide
-    colar sabendo que aparece, e apaga a tela depois. EOF continua
-    EOF, para o Ctrl+D não virar colagem vazia silenciosa.
+    colar sabendo que aparece, e apaga a tela depois. A colagem pode
+    ter quebra de linha no meio (cookie partido, código da URL após
+    a quebra): lê linhas até uma linha vazia concluir, para nunca
+    guardar fragmento truncado no lugar da sessão anterior. Linha
+    vazia logo na primeira devolve vazio (pular no assistente) e
+    EOF com conteúdo conclui; EOF sem nada continua EOF, para o
+    Ctrl+D não virar colagem vazia silenciosa.
     """
-    _mostrar(
+    _mostrar_na_tela(
         "[!] Este terminal não aceitou a leitura oculta: a colagem vai\n"
-        "    aparecer na tela. Cole, aperte Enter e apague a tela depois\n"
-        "    (a alternativa sem colar é: amdl login --arquivo cookies.txt).\n"
+        "    aparecer na tela. Cole, aperte Enter duas vezes (linha\n"
+        "    vazia conclui) e apague a tela depois (a alternativa sem\n"
+        "    colar é: amdl login --arquivo cookies.txt).\n"
     )
-    _mostrar(prompt)
-    try:
-        linha = sys.stdin.readline()
-    except (AttributeError, OSError, ValueError) as exc:
-        raise AuthError(
-            "este terminal não aceitou nem a leitura visível da "
-            "colagem, então nada foi guardado. Use a alternativa: "
-            "amdl login --arquivo cookies.txt"
-        ) from exc
-    if not linha:
-        raise EOFError
-    return linha.rstrip("\r\n")
+    _mostrar_na_tela(prompt)
+    linhas: list[str] = []
+    tamanho = 0
+    while True:
+        try:
+            linha = sys.stdin.readline()
+        except (AttributeError, OSError, ValueError) as exc:
+            raise AuthError(
+                "este terminal não aceitou nem a leitura visível da "
+                "colagem, então nada foi guardado. Use a alternativa: "
+                "amdl login --arquivo cookies.txt"
+            ) from exc
+        if not linha:  # EOF
+            if not linhas:
+                raise EOFError
+            break
+        linha = linha.rstrip("\r\n")
+        if not linha:
+            break  # linha vazia conclui (ou pula, se for a primeira)
+        tamanho += len(linha) + 1
+        if tamanho > _LIMITE_COLAGEM:
+            raise AuthError(
+                "a colagem passou do tamanho esperado e foi "
+                "descartada sem guardar nada. Cole só a URL "
+                "completa da página final do login"
+            )
+        linhas.append(linha)
+    return "\n".join(linhas)
 
 
 def oculto_padrao(prompt: str) -> str:

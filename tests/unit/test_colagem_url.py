@@ -262,7 +262,7 @@ def test_oculto_tenta_proximo_candidato_quando_um_recusa_termios(monkeypatch):
     assert oauth.extrair_codigo(str(resultado["texto"])) == CODIGO_FALSO
 
 
-def test_oculto_sem_caminho_oculto_degrada_visivel_avisando(monkeypatch):
+def test_oculto_sem_caminho_oculto_degrada_visivel_avisando(monkeypatch, capsys):
     # Nenhum candidato aceita modo cru e o getpass também quebra com
     # OSError: em vez de recusar e deixar o login impossível, degrada
     # para leitura visível avisando antes na tela (stderr).
@@ -274,12 +274,13 @@ def test_oculto_sem_caminho_oculto_degrada_visivel_avisando(monkeypatch):
         raise OSError(9, "Bad file descriptor")
 
     monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_quebrado)
-    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO(URL_LONGA_FALSA + "\n"))
-    tela = io.StringIO()
-    monkeypatch.setattr(login_mod.sys, "stderr", tela)
+    # stderr redirecionado (StringIO, sem tty): o aviso tem que ir
+    # para o stdout, onde a pessoa vê, não sumir no redirecionamento.
+    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO(URL_LONGA_FALSA + "\n\n"))
+    monkeypatch.setattr(login_mod.sys, "stderr", io.StringIO())
     texto = login_mod.oculto_padrao("Cole:\n- ")
     assert oauth.extrair_codigo(texto) == CODIGO_FALSO
-    aviso = tela.getvalue()
+    aviso = capsys.readouterr().out
     assert "vai" in aviso and "aparecer na tela" in aviso
     assert "--arquivo" in aviso
     assert CODIGO_FALSO not in aviso  # aviso não ecoa o segredo
@@ -301,6 +302,26 @@ def test_oculto_visivel_sem_eco_desligavel_e_eof(monkeypatch):
     monkeypatch.setattr(login_mod.sys, "stderr", io.StringIO())
     with pytest.raises(EOFError):
         login_mod.oculto_padrao("Cole:\n- ")
+
+
+def test_colagem_visivel_multilinha_nao_trunca(monkeypatch, capsys):
+    # Regressão do review: na leitura visível, cookie/URL com quebra
+    # de linha no meio era truncado na primeira linha e o fragmento
+    # substituía a sessão anterior. Linha vazia conclui a colagem.
+    import io
+
+    monkeypatch.setattr(login_mod, "_candidatos_tty", lambda: [])
+
+    def getpass_quebrado(prompt=""):
+        raise OSError(9, "Bad file descriptor")
+
+    monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_quebrado)
+    colado = "session-id=falso;\nat-main=valor-falso\n\n"
+    monkeypatch.setattr(login_mod.sys, "stdin", io.StringIO(colado))
+    monkeypatch.setattr(login_mod.sys, "stderr", io.StringIO())
+    texto = login_mod.oculto_padrao("Cole:\n- ")
+    assert texto == "session-id=falso;\nat-main=valor-falso"
+    assert "linha" in capsys.readouterr().out  # instrução de concluir
 
 
 def test_colagem_no_ashell_simulado_stdin_pipe_somente_leitura(monkeypatch):
