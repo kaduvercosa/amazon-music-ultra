@@ -53,8 +53,9 @@ novo no navegador, exporte outra vez e repita.
 ## No iPhone/iPad (a-Shell)
 
 Não há F12 no Safari do iOS. Faça os passos do computador uma vez e
-passe o texto do cookie para o aparelho (por exemplo, uma nota
-sincronizada), depois rode `amdl login` no a-Shell e cole. Ou exporte o
+transfira o texto direto para o aparelho e apague qualquer cópia
+intermediária em seguida (não deixe a sessão em nota sincronizada),
+depois rode `amdl login` no a-Shell e cole. Ou exporte o
 `cookies.txt` no computador, transfira o arquivo e use
 `amdl login --arquivo cookies.txt`.
 

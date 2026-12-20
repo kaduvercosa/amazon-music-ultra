@@ -43,8 +43,9 @@ def instrucoes_cookie(regiao: str = "com.br") -> list[str]:
         "   a sessão fica só neste aparelho, em arquivo restrito (0600).",
         "",
         "No iPhone/iPad não há F12: faça os passos 1-6 num computador e",
-        "passe o texto para cá (ex.: nota sincronizada), ou exporte um",
-        "cookies.txt no computador e use: amdl login --arquivo cookies.txt",
+        "transfira o texto direto para cá, apagando qualquer cópia",
+        "intermediária em seguida (não deixe a sessão em nota sincronizada),",
+        "ou exporte um cookies.txt e use: amdl login --arquivo cookies.txt",
         "Nunca cole sua senha: o programa não pede e não usa senha.",
     ]
 
@@ -89,6 +90,7 @@ def executar_login(
     accent: str = "",
     regiao_atual: str = "",
     arquivo: str = "",
+    regiao_forcada: str = "",
     permitir_pular: bool = False,
     perguntar: Perguntar | None = None,
     oculto: Oculto | None = None,
@@ -117,7 +119,7 @@ def executar_login(
             return False, str(estado.get("regiao") or regiao_atual)
     regiao = regiao_atual
     if arquivo:
-        sessao = auth.ler_cookies_txt(arquivo)
+        sessao = auth.ler_cookies_txt(arquivo, regiao_forcada=regiao_forcada)
         regiao = sessao.regiao or regiao
         if not regiao:
             regiao = escolher_regiao(perguntar, regiao_atual, accent)

@@ -407,6 +407,7 @@ def _cmd_login(args: argparse.Namespace) -> int:
         accent=settings.accent_color,
         regiao_atual=args.regiao or settings.region,
         arquivo=args.arquivo,
+        regiao_forcada=args.regiao,
         oculto=getpass.getpass,
     )
     if regiao and regiao != settings.region:
@@ -815,12 +816,19 @@ def _cmd_local(args: argparse.Namespace) -> int:
             print(json.dumps(resultados, ensure_ascii=False, indent=2, default=str))
         return 1 if erros else 0
     elif args.comando == "tags":
+        if getattr(args, "covers_only", False) or getattr(args, "force_covers", False):
+            raise AmazonUltraError(
+                "atualizar capas depende do catálogo ainda não verificado; "
+                "nada foi alterado (use --tags-only para o retag local)"
+            )
         multi = settings.multi_value_tags
         if getattr(args, "multi_tags", False):
             multi = True
         if getattr(args, "no_multi_tags", False):
             multi = False
-        alterados, erros_tags = normalizar_tags(pasta, dry_run=dry, multi=multi)
+        alterados, erros_tags = normalizar_tags(
+            pasta, dry_run=dry, multi=multi, limite=getattr(args, 'limit', None)
+        )
         relatorio = {"pasta": pasta, "alterados": alterados, "erros": erros_tags,
                      "dry_run": dry, "multi_tags": multi}
         if getattr(args, "report", ""):
@@ -856,7 +864,12 @@ def _cmd_local(args: argparse.Namespace) -> int:
             )
             print("\n".join(ap.painel("Cleanup", linhas=linhas)))
     elif args.comando == "organize":
-        movidos, erros_organize = organizar(pasta, dry_run=dry)
+        movidos, erros_organize = organizar(
+            pasta,
+            dry_run=dry,
+            folder_format=getattr(args, "folder_format", ""),
+            track_format=getattr(args, "track_format", ""),
+        )
         if quer_json:
             print(json.dumps({"movidos": movidos, "erros": erros_organize},
                              ensure_ascii=False, indent=2))

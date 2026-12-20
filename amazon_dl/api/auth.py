@@ -93,15 +93,15 @@ def normalizar_cookie(bruto: str) -> Sessao:
             continue
         if "=" not in parte:
             raise AuthError(
-                f"trecho sem '=' no cookie colado: {parte[:40]!r}. "
+                "trecho sem '=' no cookie colado (valor não exibido). "
                 "Esperado: nome=valor; nome=valor; ..."
             )
         nome, valor = parte.split("=", 1)
         nome, valor = nome.strip(), valor.strip()
         if not nome or any(c.isspace() for c in nome):
             raise AuthError(
-                f"nome de cookie inválido: {nome[:40]!r}. "
-                "Cole o cabeçalho Cookie inteiro, sem editar os nomes"
+                "nome de cookie inválido no material colado (valor não "
+                "exibido). Cole o cabeçalho Cookie inteiro, sem editar"
             )
         if nome not in vistos:
             vistos.add(nome)
@@ -114,7 +114,7 @@ def normalizar_cookie(bruto: str) -> Sessao:
     )
 
 
-def ler_cookies_txt(caminho: str) -> Sessao:
+def ler_cookies_txt(caminho: str, regiao_forcada: str = "") -> Sessao:
     """cookies.txt Netscape exportado do navegador -> Sessao (só amazon.*)."""
     caminho = os.path.expanduser(caminho or "")
     if not caminho or not os.path.isfile(caminho):
@@ -136,6 +136,8 @@ def ler_cookies_txt(caminho: str) -> Sessao:
             dominio = campos[0].strip().lstrip(".").lower()
             if "amazon." not in dominio:
                 continue
+            if regiao_forcada and not dominio.endswith("amazon." + regiao_forcada):
+                continue
             nome = campos[5].strip()
             if not nome or nome in vistos:
                 continue
@@ -143,12 +145,15 @@ def ler_cookies_txt(caminho: str) -> Sessao:
             pares.append((nome, campos[6].strip()))
             if not regiao and "amazon." in dominio:
                 regiao = dominio.split("amazon.", 1)[1].split("/")[0]
-            try:
-                validade = int(campos[4])
-            except ValueError:
-                validade = 0
-            if validade > 0 and (expira is None or validade < expira):
-                expira = validade
+            # Só cookie de sessão vencido invalida o login; cookie
+            # auxiliar expirado não bloqueia sessão válida.
+            if nome in _COOKIES_SESSAO or nome.startswith(_PREFIXOS_SESSAO):
+                try:
+                    validade = int(campos[4])
+                except ValueError:
+                    validade = 0
+                if validade > 0 and (expira is None or validade < expira):
+                    expira = validade
     if not pares:
         raise AuthError(
             "nenhum cookie da Amazon no arquivo. Exporte estando logado "

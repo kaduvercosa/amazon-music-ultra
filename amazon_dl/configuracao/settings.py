@@ -61,6 +61,7 @@ CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
     ChaveConfig("multiple_disc_one_dir", "bool", "false"),
     ChaveConfig("continuous_track_numbers", "bool", "false"),
     ChaveConfig("artists_with_comma", "bool", "false"),
+    ChaveConfig("max_workers", "int", "5", minimo=1, maximo=32),
     ChaveConfig("assistente_incompleto", "int", "0", minimo=0, maximo=6, completavel=False),
 )
 
@@ -275,9 +276,17 @@ def definir(chave: str, valor: str, pasta: str | None = None) -> Settings:
         raise ConfigError(f"'{chave}' é credencial e não é editável por aqui (use `amdl login`)")
     if chave not in _CAMPOS and chave not in cfg_core.tabela_completa(CHAVES_EXTRAS):
         raise ConfigError(f"chave desconhecida: {chave} (veja `amdl config show`)")
+    # Valida o domínio do Amazon ANTES de gravar: valor inválido nunca
+    # entra no arquivo para bloquear a CLI depois.
+    if chave == "quality" and valor.strip() not in ("0", "1", "2"):
+        raise ConfigError(f"quality inválida: {valor!r} (use 0, 1 ou 2)")
+    if chave == "region" and valor.strip() and valor.strip() not in _REGIOES_CONHECIDAS:
+        raise ConfigError(f"region inválida: {valor!r} (ex.: com.br, com, co.uk)")
+    if chave == "directory":
+        normalizar_pasta_download(valor, "directory")
     caminho = caminho_config(pasta)
     if not os.path.isfile(caminho):
-        salvar(carregar(pasta), pasta)
+        salvar(Settings(), pasta)
     try:
         cfg_core.definir(caminho, SECAO, chave, valor, extras=CHAVES_EXTRAS)
     except cfg_core.ErroConfig as exc:
