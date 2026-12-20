@@ -104,6 +104,9 @@ Mesma tabela de chaves dos irmãos (via ultra-core): `directory`,
 `quality`, `accent_color`, `folder_format`, `track_format`,
 `max_workers`, letras/capas/hooks etc., mais os extras da plataforma
 (`region`, `widevine_cdm`). Credencial nunca mora no `config.ini`.
+`accent_color` aceita nome básico de cor (`red`, `vermelho`, `azul`)
+ou `R;G;B`; valor inválido cai na cor padrão com aviso e nunca
+bloqueia comando nenhum.
 
 ```bash
 amdl config show          # tudo, em painel

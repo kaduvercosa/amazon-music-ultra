@@ -43,17 +43,52 @@ _LIMITE_COLAGEM = 65536
 _ESPERA_CONTINUACAO = 0.25
 
 
-def _abrir_tty() -> int | None:
-    """Descritor do terminal de controle, ou None sem terminal."""
+class _TerminalSemModoCru(Exception):
+    """O descritor não aceita termios/modo cru (ex.: /dev/tty do a-Shell).
+
+    No aparelho real, abrir ``/dev/tty`` funcionava, mas o
+    ``termios.tcgetattr`` nele levantava ``[Errno 9] Bad file
+    descriptor`` logo depois de confirmar a região -- erro cru, sem
+    fallback, e o login morria antes da colagem. Quem chama tenta o
+    próximo candidato (o stdin, onde a pessoa digita) e,
+    se nenhum aceitar, degrada com erro claro, nunca com Errno cru.
+    """
+
+
+def _candidatos_tty() -> list[tuple[int, bool]]:
+    """Descritores candidatos à leitura oculta, em ordem de preferência.
+
+    Devolve pares (descritor, fechar_depois). O stdin vem primeiro:
+    quando ele é um terminal, é nele que a pessoa está digitando.
+    No a-Shell o ``/dev/tty`` abriu mas recusou ``tcgetattr`` com
+    EBADF no aparelho real, então ele não pode ser a única opção.
+    O ``/dev/tty`` continua
+    como candidato para stdin redirecionado. Mesmo aparelho dos dois
+    lados entra duas vezes de propósito: identidade de dispositivo
+    não garante os mesmos direitos -- com stdin aberto somente
+    leitura (``< /dev/tty``), só o ``/dev/tty`` reaberto em
+    ``O_RDWR`` consegue escrever prompt/pontinhos; descartá-lo pela
+    deduplicação jogava a colagem longa no getpass canônico, que
+    trunca no limite de linha e podia gravar cookie cortado.
+    """
+    candidatos: list[tuple[int, bool]] = []
+
+    def _adicionar(fd: int, fechar: bool) -> None:
+        candidatos.append((fd, fechar))
+
     try:
-        return os.open("/dev/tty", os.O_RDWR)
-    except OSError:
-        pass
-    try:
-        fd = sys.stdin.fileno()
+        fd_stdin = sys.stdin.fileno()
     except (AttributeError, OSError, ValueError):
-        return None
-    return fd if os.isatty(fd) else None
+        fd_stdin = None
+    if fd_stdin is not None and os.isatty(fd_stdin):
+        _adicionar(fd_stdin, False)
+    try:
+        fd_tty = os.open("/dev/tty", os.O_RDWR)
+    except OSError:
+        fd_tty = None
+    if fd_tty is not None:
+        _adicionar(fd_tty, True)
+    return candidatos
 
 
 def _ler_oculto_tty(fd: int, prompt: str) -> str:
@@ -72,8 +107,14 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
     """
     import termios
 
-    anterior = termios.tcgetattr(fd)
-    cru = termios.tcgetattr(fd)
+    try:
+        anterior = termios.tcgetattr(fd)
+        cru = termios.tcgetattr(fd)
+    except (OSError, termios.error) as exc:
+        # Descritor que não é terminal de verdade (a-Shell: /dev/tty
+        # abre, mas tcgetattr dá EBADF): quem chama tenta o próximo
+        # candidato em vez de mostrar o Errno cru para a pessoa.
+        raise _TerminalSemModoCru(str(exc)) from exc
     # lflag: sem eco, sem canônico e sem sinal — Ctrl+C/Ctrl+D chegam
     # como byte e são tratados aqui, igual em qualquer terminal.
     cru[3] &= ~(termios.ECHO | termios.ICANON | termios.ISIG | termios.IEXTEN)
@@ -85,10 +126,21 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
     decodificador = codecs.getincrementaldecoder("utf-8")("replace")
     pendente = ""
     try:
-        termios.tcsetattr(fd, termios.TCSANOW, cru)
-        os.write(fd, prompt.encode("utf-8", "replace"))
+        try:
+            termios.tcsetattr(fd, termios.TCSANOW, cru)
+            os.write(fd, prompt.encode("utf-8", "replace"))
+        except (OSError, termios.error) as exc:
+            raise _TerminalSemModoCru(str(exc)) from exc
         while True:
-            bruto = os.read(fd, 4096)
+            try:
+                bruto = os.read(fd, 4096)
+            except OSError as exc:
+                raise AuthError(
+                    "este terminal não aceitou a leitura oculta da "
+                    "colagem, então nada foi guardado. Tente de novo "
+                    "num terminal interativo ou use a alternativa: "
+                    "amdl login --arquivo cookies.txt"
+                ) from exc
             if not bruto:
                 raise EOFError
             texto = pendente + decodificador.decode(bruto)
@@ -140,7 +192,12 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
                     # verdade é o que não traz nada atrás.
                     if em_colagem_sinalizada or indice < len(texto):
                         continue
-                    prontos, _, _ = select.select([fd], [], [], _ESPERA_CONTINUACAO)
+                    try:
+                        prontos, _, _ = select.select(
+                            [fd], [], [], _ESPERA_CONTINUACAO
+                        )
+                    except (OSError, ValueError):
+                        prontos = []
                     if prontos:
                         continue
                     concluiu = True
@@ -171,7 +228,10 @@ def _ler_oculto_tty(fd: int, prompt: str) -> str:
             if concluiu:
                 break
     finally:
-        termios.tcsetattr(fd, termios.TCSANOW, anterior)
+        try:
+            termios.tcsetattr(fd, termios.TCSANOW, anterior)
+        except (OSError, termios.error):
+            pass  # restaurar nunca mascara o resultado nem o Ctrl+C
         try:
             os.write(fd, b"\n")
         except OSError:
@@ -184,23 +244,30 @@ def oculto_padrao(prompt: str) -> str:
 
     Segredo (URL com código, cookie) não pode aparecer na tela. Com
     terminal POSIX, lê em modo cru (``_ler_oculto_tty``), que aceita
-    a colagem longa do a-Shell. Sem terminal ou sem ``termios``
-    (Windows), cai para o ``getpass`` recusando colagem visível:
-    ele avisa com ``GetPassWarning`` quando não consegue desligar o
-    eco e aceita mesmo assim — aqui isso vira erro claro.
+    a colagem longa do a-Shell, tentando cada descritor candidato:
+    um que recuse termios (o ``/dev/tty`` do a-Shell dá EBADF) não
+    derruba o login -- o próximo candidato assume. Sem terminal ou
+    sem ``termios`` (Windows), cai para o ``getpass`` recusando
+    colagem visível: ele avisa com ``GetPassWarning`` quando não
+    consegue desligar o eco e aceita mesmo assim -- aqui isso vira
+    erro claro, e OSError cru do terminal também.
     """
-    fd = _abrir_tty()
-    if fd is not None:
-        try:
-            import termios  # noqa: F401
-        except ImportError:
-            pass
-        else:
+    try:
+        import termios  # noqa: F401
+    except ImportError:
+        candidatos: list[tuple[int, bool]] = []
+    else:
+        candidatos = _candidatos_tty()
+    try:
+        for fd, _fechar in candidatos:
             try:
                 return _ler_oculto_tty(fd, prompt)
-            finally:
-                if fd > 2:
-                    os.close(fd)
+            except _TerminalSemModoCru:
+                continue  # próximo candidato; nada foi lido ainda
+    finally:
+        for fd, fechar in candidatos:
+            if fechar:
+                os.close(fd)
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
@@ -211,6 +278,12 @@ def oculto_padrao(prompt: str) -> str:
                 "foi pedido para não expor o segredo na tela. Rode num "
                 "terminal interativo ou use a alternativa: "
                 "amdl login --arquivo cookies.txt"
+            ) from exc
+        except OSError as exc:
+            raise AuthError(
+                "este terminal não aceitou a leitura oculta da colagem, "
+                "então nada foi guardado. Rode num terminal interativo "
+                "ou use a alternativa: amdl login --arquivo cookies.txt"
             ) from exc
 
 

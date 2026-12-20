@@ -16,10 +16,15 @@ from ultra_core.ui import TerminalUI
 from ultra_core.ui.apresentacao import Apresentacao, juntar_blocos
 from ultra_core.ui.cor import Accent, detectar_cor
 
+from amazon_dl.configuracao.accent import resolver_accent
+
 
 def terminal(accent_color: str = "") -> TerminalUI:
     cor = detectar_cor(os.environ, sys.argv)
-    return TerminalUI(accent=Accent.de_texto(accent_color, cor=cor))
+    # Nome de cor básico ("red"/"vermelho") é resolvido para o RGB da
+    # cor e inválido cai na cor padrão com aviso -- nunca degrada em
+    # silêncio nem bloqueia a abertura (configuracao/accent.py).
+    return TerminalUI(accent=Accent.de_texto(resolver_accent(accent_color), cor=cor))
 
 
 def apresentacao(accent_color: str = "", *, largura: int | None = None) -> Apresentacao:

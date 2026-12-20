@@ -2,6 +2,17 @@
 
 ## Não lançado
 
+- Login no a-Shell sem `[Errno 9] Bad file descriptor`: a leitura
+  oculta tenta o stdin (onde a pessoa digita) antes do `/dev/tty`,
+  que no aparelho real abria mas recusava `termios`; descritor que
+  recusa o modo cru passa para o próximo candidato e, sem nenhum,
+  o erro nomeia a alternativa em vez de mostrar o Errno cru.
+  Confirmação no iPhone/a-Shell real continua pendente.
+- `accent_color` nomeado/inválido nunca bloqueia comando (ponte
+  local igual à dos irmãos até o ultra-core publicar a correção):
+  `red`/`vermelho`/`azul` são aceitos e aplicados, inválido cai na
+  cor padrão com aviso uma vez no stderr e o doctor aponta;
+  `config set accent_color red` grava o `R;G;B` canônico.
 - Colagem da URL final do OAuth corrigida no a-Shell: a leitura oculta
   saiu do modo canônico do getpass (que quebrava/travava a colagem
   longa no aparelho) para modo cru do terminal, aceitando a URL em

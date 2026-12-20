@@ -533,6 +533,11 @@ def _cmd_doctor(args: argparse.Namespace) -> int:
         ("aviso", "Catálogo/manifesto",
          "pendente de validação na conta real (nada inventado)"),
     ]
+    # accent_color inválido não bloqueia nada (cai na cor padrão com
+    # aviso), mas o doctor aponta; nome válido não é aviso.
+    aviso_accent = settings_mod.aviso_accent(pasta)
+    if aviso_accent:
+        itens.append(("aviso", "accent_color", aviso_accent))
     if getattr(args, "json", False):
         print(json.dumps(
             {"itens": [{"nivel": n, "nome": nome, "detalhe": d} for n, nome, d in itens],

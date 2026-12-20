@@ -174,3 +174,141 @@ def test_extrair_codigo_erro_nao_ecoa_segredo():
     with pytest.raises(AuthError) as info:
         oauth.extrair_codigo("https://www.amazon.com/ap/maplanding?outro=" + CODIGO_FALSO)
     assert CODIGO_FALSO not in str(info.value)
+
+
+def test_descritor_sem_termios_nao_vaza_errno_cru():
+    # Regressão do aparelho real: no a-Shell, /dev/tty abria mas o
+    # tcgetattr nele dava [Errno 9] Bad file descriptor logo depois
+    # de confirmar a região, e o login morria antes da colagem.
+    # Descritor que não é terminal (pipe aqui) tem que virar o sinal
+    # interno de "tentar o próximo candidato", nunca Errno cru.
+    leitura, escrita = os.pipe()
+    try:
+        with pytest.raises(login_mod._TerminalSemModoCru):
+            login_mod._ler_oculto_tty(leitura, "Cole:\n- ")
+    finally:
+        os.close(leitura)
+        os.close(escrita)
+
+
+def test_oculto_tenta_proximo_candidato_quando_um_recusa_termios(monkeypatch):
+    # Primeiro candidato quebrado (como o /dev/tty do a-Shell),
+    # segundo é o terminal de verdade: a colagem tem que chegar.
+    leitura, escrita = os.pipe()
+    mestre, escravo = os.openpty()
+    monkeypatch.setattr(
+        login_mod,
+        "_candidatos_tty",
+        lambda: [(leitura, True), (escravo, False)],
+    )
+    resultado: dict[str, object] = {}
+
+    def leitor() -> None:
+        try:
+            resultado["texto"] = login_mod.oculto_padrao("Cole:\n- ")
+        except BaseException as exc:  # noqa: BLE001 - o teste relança
+            resultado["erro"] = exc
+
+    fio = threading.Thread(target=leitor, daemon=True)
+    fio.start()
+    import select
+
+    mostrado = b""
+    while b"- " not in mostrado:
+        prontos, _, _ = select.select([mestre], [], [], 5)
+        assert prontos, "prompt da colagem não apareceu"
+        mostrado += os.read(mestre, 4096)
+    os.write(mestre, URL_LONGA_FALSA.encode() + b"\r")
+    fio.join(timeout=10)
+    assert not fio.is_alive(), "leitura da colagem travou"
+    os.close(mestre)
+    os.close(escravo)
+    os.close(escrita)
+    if "erro" in resultado:
+        raise resultado["erro"]  # type: ignore[misc]
+    assert oauth.extrair_codigo(str(resultado["texto"])) == CODIGO_FALSO
+
+
+def test_oculto_sem_candidato_e_getpass_quebrado_erro_claro(monkeypatch):
+    # Nenhum candidato aceita modo cru e o getpass também quebra com
+    # OSError: erro claro nomeando a alternativa, sem Errno cru.
+    monkeypatch.setattr(login_mod, "_candidatos_tty", lambda: [])
+
+    def getpass_quebrado(prompt=""):
+        raise OSError(9, "Bad file descriptor")
+
+    monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", getpass_quebrado)
+    with pytest.raises(AuthError, match="não aceitou a leitura oculta") as info:
+        login_mod.oculto_padrao("Cole:\n- ")
+    assert "Errno" not in str(info.value)
+    assert "--arquivo" in str(info.value)
+
+
+def test_candidatos_stdin_primeiro(monkeypatch):
+    # O stdin (onde a pessoa digita) vem antes do /dev/tty, que no
+    # a-Shell recusou termios no aparelho real.
+    mestre, escravo = os.openpty()
+    outro_mestre, outro_escravo = os.openpty()
+
+    class _StdinFalso:
+        def fileno(self):
+            return escravo
+
+    monkeypatch.setattr(login_mod.sys, "stdin", _StdinFalso())
+    monkeypatch.setattr(login_mod.os, "open", lambda *a, **k: outro_escravo)
+    try:
+        candidatos = login_mod._candidatos_tty()
+        assert candidatos[0] == (escravo, False)
+        assert candidatos[1] == (outro_escravo, True)
+    finally:
+        os.close(mestre)
+        os.close(escravo)
+        os.close(outro_mestre)
+        # outro_escravo foi "aberto" pelo candidato: fechar é de quem
+        # consome; aqui fechamos para não vazar descritor no teste.
+        os.close(outro_escravo)
+
+
+def test_stdin_somente_leitura_nao_trunca_colagem_longa(monkeypatch):
+    # Regressão do review: stdin aberto somente leitura (< /dev/tty)
+    # e o mesmo aparelho reaberto gravável são candidatos distintos.
+    # Descartar o gravável pela identidade do dispositivo jogava a
+    # colagem no getpass canônico, que trunca acima do limite de
+    # linha -- cookie cortado no meio ainda passava na validação e
+    # substituía a sessão anterior.
+    mestre, escravo = os.openpty()
+    nome_escravo = os.ttyname(escravo)
+    somente_leitura = os.open(nome_escravo, os.O_RDONLY)
+    gravavel = os.open(nome_escravo, os.O_RDWR)
+    monkeypatch.setattr(
+        login_mod,
+        "_candidatos_tty",
+        lambda: [(somente_leitura, False), (gravavel, True)],
+    )
+    longo = "session-id=falso; at-main=" + "x" * 5000
+    resultado: dict[str, object] = {}
+
+    def leitor() -> None:
+        try:
+            resultado["texto"] = login_mod.oculto_padrao("Cole:\n- ")
+        except BaseException as exc:  # noqa: BLE001 - o teste relança
+            resultado["erro"] = exc
+
+    fio = threading.Thread(target=leitor, daemon=True)
+    fio.start()
+    import select
+
+    mostrado = b""
+    while b"- " not in mostrado:
+        prontos, _, _ = select.select([mestre], [], [], 5)
+        assert prontos, "prompt da colagem não apareceu"
+        mostrado += os.read(mestre, 4096)
+    os.write(mestre, longo.encode() + b"\r")
+    fio.join(timeout=10)
+    assert not fio.is_alive(), "leitura da colagem travou"
+    os.close(mestre)
+    os.close(escravo)
+    os.close(somente_leitura)
+    if "erro" in resultado:
+        raise resultado["erro"]  # type: ignore[misc]
+    assert resultado["texto"] == longo
