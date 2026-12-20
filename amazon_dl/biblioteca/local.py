@@ -241,13 +241,17 @@ def organizar(
             erros.append(f"{caminho}: formato inválido: {exc}")
             continue
         # Limpa cada parte e descarta as que esvaziam (".", "..", "..."):
-        # formato "." é a raiz da biblioteca, e nenhuma parte vazia pode
-        # virar barra inicial que escape da raiz no os.path.join.
+        # nenhuma parte vazia pode virar barra inicial que escape da raiz
+        # no os.path.join. Raiz da biblioteca só quando o formato pede
+        # explicitamente ("." ou "./"); formato que esvazia por falta de
+        # metadado (ex.: "{year}" sem ano) agrupa pelo artista.
         partes = [
             limpa
             for parte in pasta_rel.replace("\\", "/").split("/")
             if (limpa := _nome_seguro(parte))
         ]
+        if not partes and folder_format.strip() not in (".", "./", ".\\"):
+            partes = [artista]
         pasta_rel = os.sep.join(partes)
         nome_seguro = _nome_seguro(nome)
         if not nome_seguro:

@@ -152,3 +152,21 @@ def test_organize_track_format_vazio_e_erro(pasta_config, tmp_path):
         "organize", str(tmp_path), "--track-format", ".",
     ]) == 1
     assert faixa.exists()
+
+
+def test_organize_year_sem_ano_agrupa_por_artista(pasta_config, tmp_path):
+    _flac(tmp_path / "a.flac", TITLE="Abertura", ARTIST="Ana", ALBUM="Album",
+          TRACKNUMBER="1")
+    assert main([
+        "organize", str(tmp_path), "--folder-format", "{year}",
+    ]) == 0
+    assert (tmp_path / "Ana" / "01. Abertura.flac").is_file()
+
+
+def test_organize_year_com_ano_usa_o_ano(pasta_config, tmp_path):
+    _flac(tmp_path / "a.flac", TITLE="Abertura", ARTIST="Ana", ALBUM="Album",
+          TRACKNUMBER="1", DATE="2020-05-01")
+    assert main([
+        "organize", str(tmp_path), "--folder-format", "{year}",
+    ]) == 0
+    assert (tmp_path / "2020" / "01. Abertura.flac").is_file()
