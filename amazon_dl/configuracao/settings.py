@@ -1,18 +1,24 @@
 """Settings do amazon-music-ultra: config.ini, perfis e caminho no iOS.
 
-Mesmas chaves e mesma semântica dos irmãos onde a plataforma não impõe
-diferença. A normalização de pasta no iOS/a-Shell é a mesma correção dos
-irmãos (2026-12-15): ``~/...``, relativo e absoluto dentro do container
-sem ``/Documents`` resolvem para dentro de ``~/Documents``; pasta externa
+Mesma tabela de chaves dos irmãos (``ultra_core.configuracao``: nome,
+polaridade e default únicos, migração de chaves antigas, ``get``/``set``/
+``completar`` preservando comentários) mais os extras da plataforma
+(região, Widevine, multi-tags...). Credencial nunca mora no INI.
+
+A normalização de pasta no iOS/a-Shell é a mesma correção dos irmãos
+(2026-12-15): ``~/...``, relativo e absoluto dentro do container sem
+``/Documents`` resolvem para dentro de ``~/Documents``; pasta externa
 (iCloud/Arquivos) fica intacta; vazio/raiz é recusado nomeando a chave.
 """
 
 from __future__ import annotations
 
-import configparser
 import os
 import sys
 from dataclasses import dataclass, field
+
+from ultra_core import configuracao as cfg_core
+from ultra_core.configuracao import ChaveConfig
 
 from amazon_dl.configuracao.constants import (
     DEFAULT_FOLDER_FORMAT,
@@ -27,6 +33,37 @@ SECAO = "amazon-music-ultra"
 NOME_CONFIG = "config.ini"
 NOME_CREDENCIAIS = "credentials.json"
 
+# Extras da plataforma sobre a tabela comum do núcleo.
+CHAVES_EXTRAS: tuple[ChaveConfig, ...] = (
+    ChaveConfig("region", "texto", "", descricao="região da conta (com.br, com, co.uk...)"),
+    ChaveConfig("widevine_cdm", "texto", "", descricao="arquivo CDM Widevine do usuário"),
+    ChaveConfig("check_storage", "bool", "true", descricao="verificar espaço antes de baixar"),
+    ChaveConfig("multi_value_tags", "bool", "false", descricao="tags com vários valores"),
+    ChaveConfig("synced_lyrics", "bool", "true", descricao="preferir letra sincronizada"),
+    ChaveConfig("only_synced_lyrics", "bool", "false", descricao="só letra sincronizada"),
+    ChaveConfig("albums_only", "bool", "false", descricao="só álbuns completos"),
+    ChaveConfig("no_m3u", "bool", "false", descricao="não gerar .m3u de playlist"),
+    ChaveConfig("playlist_as_albums", "bool", "false", descricao="playlist como álbuns"),
+    ChaveConfig("smart_discography", "bool", "false", descricao="discografia inteligente"),
+    ChaveConfig("verify_after_download", "bool", "false", descricao="verificar após baixar"),
+    ChaveConfig("adaptive_workers", "bool", "false", descricao="workers adaptativos"),
+    ChaveConfig("pipeline", "bool", "true", descricao="pipeline download/pós"),
+    ChaveConfig("segment_workers", "int", "0", minimo=0, maximo=16),
+    ChaveConfig("download_parts", "int", "1", minimo=1, maximo=4),
+    ChaveConfig("limit_rate", "texto", "", descricao="limite de taxa (ex.: 5M)"),
+    ChaveConfig("proxy", "texto", "", descricao="proxy HTTP(S); vazio = direto/env"),
+    ChaveConfig("events_file", "texto", "", descricao="arquivo NDJSON de eventos"),
+    ChaveConfig("on_complete", "texto", "", descricao="comando ao concluir um lançamento"),
+    ChaveConfig("on_error", "texto", "", descricao="comando em erro de lançamento"),
+    ChaveConfig("on_finish", "texto", "", descricao="comando ao terminar o lote"),
+    ChaveConfig("hook_timeout", "int", "60", minimo=1),
+    ChaveConfig("multiple_disc_prefix", "texto", "CD {disc_number:02d}"),
+    ChaveConfig("multiple_disc_one_dir", "bool", "false"),
+    ChaveConfig("continuous_track_numbers", "bool", "false"),
+    ChaveConfig("artists_with_comma", "bool", "false"),
+    ChaveConfig("assistente_incompleto", "int", "0", minimo=0, maximo=6, completavel=False),
+)
+
 
 def _eh_ios() -> bool:
     return sys.platform in ("ios", "darwin") and os.path.isdir(
@@ -35,7 +72,6 @@ def _eh_ios() -> bool:
 
 
 def normalizar_pasta_download(caminho: str, chave: str = "directory") -> str:
-    """Resolve a pasta configurada; recusa vazio/raiz com erro claro."""
     bruto = (caminho or "").strip()
     if not bruto:
         raise ConfigError(f"{chave} vazia: configure uma pasta de download")
@@ -54,14 +90,12 @@ def normalizar_pasta_download(caminho: str, chave: str = "directory") -> str:
     if _eh_ios():
         casa = os.path.normpath(os.path.expanduser("~"))
         documentos = os.path.join(casa, "Documents")
-        # Dentro do container mas fora do Documents: remapeia preservando
-        # as subpastas (inclusive UUID antigo de outra instalação).
         marcador = "/Containers/Data/Application/"
         if marcador in expandido and not (
             expandido == documentos or expandido.startswith(documentos + os.sep)
         ):
             resto = expandido.split(marcador, 1)[1]
-            partes = resto.split(os.sep)[1:]  # fora o UUID
+            partes = resto.split(os.sep)[1:]
             if partes and partes[0] == "Documents":
                 partes = partes[1:]
             expandido = os.path.normpath(os.path.join(documentos, *partes)) if partes else documentos
@@ -69,7 +103,6 @@ def normalizar_pasta_download(caminho: str, chave: str = "directory") -> str:
 
 
 def pasta_perfil(nome: str) -> str:
-    """Pasta de um perfil nomeado; nome não pode escapar da pasta de perfis."""
     limpo = (nome or "").strip()
     if not limpo or limpo in (".", "..") or "/" in limpo or "\\" in limpo:
         raise ConfigError(f"nome de perfil inválido: {nome!r}")
@@ -77,7 +110,6 @@ def pasta_perfil(nome: str) -> str:
 
 
 def pasta_config_padrao() -> str:
-    """Pasta de config do programa (perfil padrão)."""
     env = os.environ.get("AMAZON_MUSIC_ULTRA_CONFIG_DIR")
     if env:
         return os.path.normpath(os.path.expanduser(env))
@@ -99,41 +131,93 @@ class Settings:
     accent_color: str = ""
     folder_format: str = DEFAULT_FOLDER_FORMAT
     track_format: str = DEFAULT_TRACK_FORMAT
-    playlist_folder_format: str = DEFAULT_PLAYLIST_FOLDER_FORMAT
+    playlist_folder: str = DEFAULT_PLAYLIST_FOLDER_FORMAT
+    multiple_disc_track_format: str = "{disc_number}.{track_number} - {track_title_base}"
     max_workers: int = 5
     check_storage: bool = True
     multi_value_tags: bool = False
     og_cover: bool = True
+    embed_art: bool = True
+    save_cover_file: bool = True
+    embedded_art_size: str = "org"
+    saved_art_size: str = "org"
     lyrics: bool = True
     synced_lyrics: bool = True
+    only_synced_lyrics: bool = False
     save_lrc: bool = True
-    ui_density: str = "normal"
-    # Amazon: região da conta (ex.: com.br, com, co.uk). Sem valor
-    # inventado: vazio até o login/assistente confirmar na conta real.
+    lyrics_providers: str = ""
+    lyrics_word_sync: bool = False
+    lyrics_translation_lang: str = "pt"
+    interactive_layout: str = "auto"
+    interactive_sort_date: bool = False
+    progress_bar: bool = True
+    progress_json: bool = False
+    default_limit: int = 500
+    delay: float = 0.0
+    retries: int = 5
+    requests_per_minute: int = 240
+    no_credits: bool = False
+    musicbrainz: bool = False
+    no_database: bool = False
+    write_sentinel: bool = True
+    disable_keyring: bool = False
     region: str = ""
-    # Caminho do CDM Widevine fornecido pelo usuário (extra opcional).
     widevine_cdm: str = ""
+    albums_only: bool = False
+    no_m3u: bool = False
+    playlist_as_albums: bool = False
+    smart_discography: bool = False
+    verify_after_download: bool = False
+    adaptive_workers: bool = False
+    pipeline: bool = True
+    segment_workers: int = 0
+    download_parts: int = 1
+    limit_rate: str = ""
+    proxy: str = ""
+    events_file: str = ""
+    on_complete: str = ""
+    on_error: str = ""
+    on_finish: str = ""
+    hook_timeout: int = 60
+    multiple_disc_prefix: str = "CD {disc_number:02d}"
+    multiple_disc_one_dir: bool = False
+    continuous_track_numbers: bool = False
+    artists_with_comma: bool = False
+    assistente_incompleto: int = 0
+
+    @property
+    def playlist_folder_format(self) -> str:
+        return self.playlist_folder
+
+    @playlist_folder_format.setter
+    def playlist_folder_format(self, valor: str) -> None:
+        self.playlist_folder = valor
+
+    @property
+    def ui_density(self) -> str:
+        return self.interactive_layout
+
+    @ui_density.setter
+    def ui_density(self, valor: str) -> None:
+        self.interactive_layout = valor
 
     def validate(self) -> None:
         self.directory = normalizar_pasta_download(self.directory, "directory")
         if self.quality not in QUALITY_MAP:
-            raise ConfigError(f"quality inválida: {self.quality} (use 0-2)")
+            raise ConfigError(f"quality inválida: {self.quality} (use 0, 1 ou 2)")
         if not 1 <= int(self.max_workers) <= 32:
             raise ConfigError(f"max_workers inválido: {self.max_workers} (use 1-32)")
-        if self.ui_density not in ("compacta", "normal", "detalhada"):
-            raise ConfigError(f"ui_density inválida: {self.ui_density!r}")
+        if self.region and self.region not in _REGIOES_CONHECIDAS:
+            raise ConfigError(
+                f"region inválida: {self.region!r} (ex.: com.br, com, co.uk; "
+                "veja `amdl login --help`)"
+            )
 
 
-_CAMPOS = {f.name: f.type for f in Settings.__dataclass_fields__.values()}
-
-
-def _converter(nome: str, bruto: str) -> object:
-    tipo = str(_CAMPOS.get(nome, "str"))
-    if "bool" in tipo:
-        return bruto.strip().lower() in ("1", "true", "sim", "yes", "on")
-    if "int" in tipo:
-        return int(bruto)
-    return bruto
+_REGIOES_CONHECIDAS = frozenset(
+    {"com.br", "com", "co.uk", "de", "fr", "es", "it", "ca", "co.jp", "com.au", "in", "com.mx"}
+)
+_CAMPOS = {f.name for f in Settings.__dataclass_fields__.values()}
 
 
 def caminho_config(pasta: str | None = None) -> str:
@@ -141,17 +225,28 @@ def caminho_config(pasta: str | None = None) -> str:
 
 
 def carregar(pasta: str | None = None) -> Settings:
-    """Lê o config.ini; ausente = padrões. Chave desconhecida é ignorada."""
-    cfg = configparser.ConfigParser(interpolation=None)
     caminho = caminho_config(pasta)
-    if os.path.isfile(caminho):
-        cfg.read(caminho, encoding="utf-8")
     valores: dict[str, object] = {}
-    if cfg.has_section(SECAO):
-        for nome in _CAMPOS:
-            if cfg.has_option(SECAO, nome):
-                valores[nome] = _converter(nome, cfg.get(SECAO, nome))
-    settings = Settings(**valores)  # type: ignore[arg-type]
+    if os.path.isfile(caminho):
+        try:
+            cfg = cfg_core.ler_config(caminho)
+            secao = cfg_core.secao_padrao(cfg, SECAO)
+            valores = cfg_core.ler_valores(
+                cfg,
+                secao,
+                extras=CHAVES_EXTRAS,
+                padroes_programa={
+                    "directory": default_download_folder(),
+                    "quality": DEFAULT_QUALITY,
+                    "folder_format": DEFAULT_FOLDER_FORMAT,
+                    "track_format": DEFAULT_TRACK_FORMAT,
+                    "playlist_folder": DEFAULT_PLAYLIST_FOLDER_FORMAT,
+                },
+            )
+        except cfg_core.ErroConfig as exc:
+            raise ConfigError(str(exc)) from exc
+    conhecidos = {k: v for k, v in valores.items() if k in _CAMPOS}
+    settings = Settings(**conhecidos)  # type: ignore[arg-type]
     settings.validate()
     return settings
 
@@ -160,23 +255,42 @@ def salvar(settings: Settings, pasta: str | None = None) -> str:
     settings.validate()
     destino_pasta = pasta or pasta_config_padrao()
     os.makedirs(destino_pasta, exist_ok=True)
-    cfg = configparser.ConfigParser(interpolation=None)
-    cfg[SECAO] = {
-        nome: str(getattr(settings, nome)).lower()
-        if isinstance(getattr(settings, nome), bool)
-        else str(getattr(settings, nome))
-        for nome in _CAMPOS
-    }
     caminho = caminho_config(destino_pasta)
-    with open(caminho, "w", encoding="utf-8") as fh:
-        cfg.write(fh)
+    tabela = cfg_core.tabela_completa(CHAVES_EXTRAS)
+    linhas = [f"[{SECAO}]"]
+    for nome in sorted(_CAMPOS):
+        valor = getattr(settings, nome)
+        texto = str(valor).lower() if isinstance(valor, bool) else str(valor)
+        descricao = tabela[nome].descricao if nome in tabela else ""
+        if descricao:
+            linhas.append(f"# {descricao}")
+        linhas.append(f"{nome} = {texto}")
+    cfg_core.gravar_texto(caminho, "\n".join(linhas) + "\n")
     return caminho
 
 
 def definir(chave: str, valor: str, pasta: str | None = None) -> Settings:
-    if chave not in _CAMPOS:
+    chave = (chave or "").strip().lower()
+    if chave in cfg_core.CHAVES_SENSIVEIS:
+        raise ConfigError(f"'{chave}' é credencial e não é editável por aqui (use `amdl login`)")
+    if chave not in _CAMPOS and chave not in cfg_core.tabela_completa(CHAVES_EXTRAS):
         raise ConfigError(f"chave desconhecida: {chave} (veja `amdl config show`)")
-    settings = carregar(pasta)
-    setattr(settings, chave, _converter(chave, valor))
-    salvar(settings, pasta)
-    return settings
+    caminho = caminho_config(pasta)
+    if not os.path.isfile(caminho):
+        salvar(carregar(pasta), pasta)
+    try:
+        cfg_core.definir(caminho, SECAO, chave, valor, extras=CHAVES_EXTRAS)
+    except cfg_core.ErroConfig as exc:
+        raise ConfigError(str(exc)) from exc
+    return carregar(pasta)
+
+
+def completar(pasta: str | None = None) -> list[str]:
+    caminho = caminho_config(pasta)
+    if not os.path.isfile(caminho):
+        salvar(carregar(pasta), pasta)
+        return []
+    try:
+        return cfg_core.completar(caminho, SECAO, extras=CHAVES_EXTRAS)
+    except cfg_core.ErroConfig as exc:
+        raise ConfigError(str(exc)) from exc

@@ -1,12 +1,17 @@
-"""Login Amazon: cookie/token fornecido pelo usuário, guardado local.
+"""Login Amazon: sessão da própria conta, guardada localmente.
 
 Diferente do PKCE do Tidal e do OAuth/manual do Qobuz, o Amazon Music
-não oferece fluxo público de autorização para terceiros; os projetos de
-referência usam a sessão da própria conta do usuário. Aqui o login
-guarda o cabeçalho de cookie que o usuário cola (nunca senha), em
-``credentials.json`` com permissão restrita, ou no keyring se o extra
-estiver instalado. A validação contra a conta real é pendente: sem
-endpoint verificado, ``validar`` degrada com erro claro.
+não oferece fluxo público de autorização para terceiros (a API oficial
+é beta fechado para parceiros). Os projetos de referência usam a sessão
+da própria conta do usuário. Aqui o login guarda o cabeçalho de cookie
+da sessão do navegador (nunca senha), em ``credentials.json`` com
+permissão restrita (0600, gravação atômica).
+
+Valida de verdade, offline: formato do cabeçalho colado (com/sem
+``Cookie:``, aspas, espaços), arquivo ``cookies.txt`` Netscape filtrando
+só domínios amazon.* e recusando vencido, e presença de nomes de cookie
+de sessão conhecidos (detectar colagem errada). NÃO inventa endpoint de
+validação: sem endpoint verificado, ``validar`` degrada com erro claro.
 """
 
 from __future__ import annotations
@@ -15,25 +20,169 @@ import json
 import os
 import stat
 import tempfile
+import time
+from dataclasses import dataclass, field
 
 from amazon_dl.configuracao.settings import NOME_CREDENCIAIS, pasta_config_padrao
 from amazon_dl.nucleo.exceptions import AuthError, NaoVerificadoError
+
+REGIOES: dict[str, str] = {
+    "com.br": "Brasil (music.amazon.com.br)",
+    "com": "Estados Unidos (music.amazon.com)",
+    "co.uk": "Reino Unido (music.amazon.co.uk)",
+    "de": "Alemanha (music.amazon.de)",
+    "fr": "França (music.amazon.fr)",
+    "es": "Espanha (music.amazon.es)",
+    "it": "Itália (music.amazon.it)",
+    "ca": "Canadá (music.amazon.ca)",
+    "co.jp": "Japão (music.amazon.co.jp)",
+    "com.au": "Austrália (music.amazon.com.au)",
+    "in": "Índia (music.amazon.in)",
+    "com.mx": "México (music.amazon.com.mx)",
+}
+
+_COOKIES_SESSAO = ("session-id", "session-token", "at-main", "x-main", "sess-at-main")
+_PREFIXOS_SESSAO = ("ubid-", "at-", "x-")
+
+
+@dataclass
+class Sessao:
+    cookie: str
+    nomes: list[str] = field(default_factory=list)
+    regiao: str = ""
+    origem: str = "colado"
+    expira_em: int | None = None
+
+    @property
+    def tem_cookie_de_sessao(self) -> bool:
+        return any(
+            nome in _COOKIES_SESSAO or nome.startswith(_PREFIXOS_SESSAO) for nome in self.nomes
+        )
+
+    @property
+    def vencida(self) -> bool:
+        return self.expira_em is not None and self.expira_em < int(time.time())
+
+
+def normalizar_cookie(bruto: str) -> Sessao:
+    """Cabeçalho colado -> Sessao; erro claro nomeando o problema."""
+    texto = (bruto or "").strip()
+    if not texto:
+        raise AuthError(
+            "nada foi colado. Cole o cabeçalho Cookie inteiro da sessão "
+            "(começa com algo como 'session-id=...; ubid-main=...')"
+        )
+    if texto.startswith(("http://", "https://")):
+        raise AuthError(
+            "isso é uma URL, não o cookie. Cole o valor do cabeçalho "
+            "Cookie (nome=valor; nome=valor), não o endereço da página"
+        )
+    if texto[0] in "{[":
+        raise AuthError(
+            "isso parece JSON, não o cookie. Cole nome=valor; nome=valor "
+            "(ou use --arquivo cookies.txt)"
+        )
+    if texto.lower().startswith("cookie:"):
+        texto = texto.split(":", 1)[1].strip()
+    texto = texto.strip().strip('"').strip("'").strip()
+    pares: list[tuple[str, str]] = []
+    vistos: set[str] = set()
+    for parte in texto.replace("\n", ";").split(";"):
+        parte = parte.strip()
+        if not parte:
+            continue
+        if "=" not in parte:
+            raise AuthError(
+                f"trecho sem '=' no cookie colado: {parte[:40]!r}. "
+                "Esperado: nome=valor; nome=valor; ..."
+            )
+        nome, valor = parte.split("=", 1)
+        nome, valor = nome.strip(), valor.strip()
+        if not nome or any(c.isspace() for c in nome):
+            raise AuthError(
+                f"nome de cookie inválido: {nome[:40]!r}. "
+                "Cole o cabeçalho Cookie inteiro, sem editar os nomes"
+            )
+        if nome not in vistos:
+            vistos.add(nome)
+            pares.append((nome, valor))
+    if not pares:
+        raise AuthError("nenhum par nome=valor encontrado no material colado")
+    return Sessao(
+        cookie="; ".join(f"{nome}={valor}" for nome, valor in pares),
+        nomes=[nome for nome, _ in pares],
+    )
+
+
+def ler_cookies_txt(caminho: str) -> Sessao:
+    """cookies.txt Netscape exportado do navegador -> Sessao (só amazon.*)."""
+    caminho = os.path.expanduser(caminho or "")
+    if not caminho or not os.path.isfile(caminho):
+        raise AuthError(f"arquivo de cookies não encontrado: {caminho or '(vazio)'}")
+    pares: list[tuple[str, str]] = []
+    vistos: set[str] = set()
+    regiao = ""
+    expira: int | None = None
+    with open(caminho, encoding="utf-8", errors="replace") as fh:
+        for linha in fh:
+            linha = linha.rstrip("\n")
+            if linha.startswith("#HttpOnly_"):
+                linha = linha[len("#HttpOnly_") :]
+            elif not linha or linha.startswith("#"):
+                continue
+            campos = linha.split("\t")
+            if len(campos) < 7:
+                continue
+            dominio = campos[0].strip().lstrip(".").lower()
+            if "amazon." not in dominio:
+                continue
+            nome = campos[5].strip()
+            if not nome or nome in vistos:
+                continue
+            vistos.add(nome)
+            pares.append((nome, campos[6].strip()))
+            if not regiao and "amazon." in dominio:
+                regiao = dominio.split("amazon.", 1)[1].split("/")[0]
+            try:
+                validade = int(campos[4])
+            except ValueError:
+                validade = 0
+            if validade > 0 and (expira is None or validade < expira):
+                expira = validade
+    if not pares:
+        raise AuthError(
+            "nenhum cookie da Amazon no arquivo. Exporte estando logado "
+            "no music.amazon da sua região e tente de novo"
+        )
+    sessao = Sessao(
+        cookie="; ".join(f"{nome}={valor}" for nome, valor in pares),
+        nomes=[nome for nome, _ in pares],
+        regiao=regiao if regiao in REGIOES else "",
+        origem="arquivo",
+        expira_em=expira,
+    )
+    if sessao.vencida:
+        raise AuthError(
+            "os cookies do arquivo estão vencidos. Faça login de novo no "
+            "navegador, exporte outra vez e repita o comando"
+        )
+    return sessao
 
 
 def _caminho(pasta: str | None = None) -> str:
     return os.path.join(pasta or pasta_config_padrao(), NOME_CREDENCIAIS)
 
 
-def salvar_cookie(cookie: str, pasta: str | None = None) -> str:
-    cookie = (cookie or "").strip()
-    if not cookie or "=" not in cookie:
-        raise AuthError("cookie vazio ou sem formato 'nome=valor; ...'")
+def salvar_sessao(sessao: Sessao, pasta: str | None = None) -> str:
     destino = _caminho(pasta)
     pasta_destino = os.path.dirname(destino)
     os.makedirs(pasta_destino, mode=0o700, exist_ok=True)
-    # Grava em temporário restrito (0600 já na criação) e só substitui o
-    # anterior com a gravação completa: falha no meio não apaga o login
-    # antigo. fchmod é opcional (Windows < 3.13 não tem).
+    dados = {
+        "cookie": sessao.cookie,
+        "regiao": sessao.regiao,
+        "origem": sessao.origem,
+        "guardado_em": int(time.time()),
+    }
     fd, temporario = tempfile.mkstemp(dir=pasta_destino, prefix=".credentials-", suffix=".tmp")
     try:
         fchmod = getattr(os, "fchmod", None)
@@ -41,7 +190,7 @@ def salvar_cookie(cookie: str, pasta: str | None = None) -> str:
             fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fd = -1
-            json.dump({"cookie": cookie}, fh)
+            json.dump(dados, fh)
         os.replace(temporario, destino)
     except BaseException:
         if fd >= 0:
@@ -52,19 +201,46 @@ def salvar_cookie(cookie: str, pasta: str | None = None) -> str:
     return destino
 
 
-def carregar_cookie(pasta: str | None = None) -> str:
+def salvar_cookie(cookie: str, pasta: str | None = None) -> str:
+    return salvar_sessao(normalizar_cookie(cookie), pasta)
+
+
+def _ler_dados(pasta: str | None = None) -> dict[str, object]:
     caminho = _caminho(pasta)
     if not os.path.isfile(caminho):
-        return ""
+        return {}
     try:
         with open(caminho, encoding="utf-8") as fh:
-            return str(json.load(fh).get("cookie", ""))
+            dados = json.load(fh)
+        return dados if isinstance(dados, dict) else {}
     except (OSError, ValueError):
-        return ""
+        return {}
+
+
+def carregar_cookie(pasta: str | None = None) -> str:
+    return str(_ler_dados(pasta).get("cookie", ""))
 
 
 def tem_login(pasta: str | None = None) -> bool:
     return bool(carregar_cookie(pasta))
+
+
+def estado_login(pasta: str | None = None) -> dict[str, object]:
+    """Estado para doctor/home, sem nunca expor o valor do cookie."""
+    dados = _ler_dados(pasta)
+    cookie = str(dados.get("cookie", ""))
+    if not cookie:
+        return {"logado": False}
+    nomes = [p.split("=", 1)[0].strip() for p in cookie.split(";") if "=" in p]
+    return {
+        "logado": True,
+        "cookies": len(nomes),
+        "tem_cookie_de_sessao": Sessao(cookie=cookie, nomes=nomes).tem_cookie_de_sessao,
+        "regiao": str(dados.get("regiao", "")),
+        "origem": str(dados.get("origem", "")),
+        "guardado_em": dados.get("guardado_em"),
+        "arquivo": _caminho(pasta),
+    }
 
 
 def logout(pasta: str | None = None) -> bool:
@@ -77,8 +253,11 @@ def logout(pasta: str | None = None) -> bool:
 
 def validar(pasta: str | None = None) -> None:
     if not tem_login(pasta):
-        raise AuthError("sem login: rode `amdl login` e cole o cookie da sua conta")
+        raise AuthError(
+            "sem login: rode `amdl login` e siga o passo a passo "
+            "(ele mostra onde pegar o cookie da sua conta)"
+        )
     raise NaoVerificadoError(
-        "validação do login contra a conta real ainda pendente: "
-        "endpoint de sessão do Amazon Music não verificado"
+        "sessão guardada, mas a validação contra a conta real ainda é "
+        "pendente: endpoint de sessão do Amazon Music não verificado"
     )

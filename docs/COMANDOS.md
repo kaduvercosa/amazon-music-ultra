@@ -1,11 +1,138 @@
-# Comandos
+# Comandos — amazon-music-ultra
 
-Mesma superfície dos irmãos: `dl`, `search`, `sync-playlist`,
-`import-playlist`, `lucky`, `artists`, `watch`, `retry`, `tags`,
-`lyrics`, `duplicates`, `cleanup`, `organize`, `library`, `stats`,
-`scan`, `inspect`, `config show|get|set|reset` (reset/`-r`: assistente; primeira execução interativa também), `doctor`, `login`, `logout`,
-`perfil`, `perfis`, `completion`, `atalho`. Ver `amdl --help` e a home.
+Mesma superfície dos irmãos (qobuz-dl-ultra/tidal-dl-ultra). Sem
+argumentos: home em painéis com sessão, início rápido e todos os
+comandos. `amdl <comando> --help` mostra opções e exemplo de cada um.
 
-`completion bash|zsh|fish` emite script executável do shell. `cleanup`
-simula por padrão e só remove com `--apagar`. `login` pede o cookie com
-digitação oculta, sem opção na linha de comando.
+## Globais (antes do comando)
+
+| Flag | Efeito |
+|---|---|
+| `--version` | versão do programa |
+| `-r`, `--reset` | assistente de primeira configuração |
+| `--perfil NOME` / `--profile NOME` | perfil de configuração separado |
+| `-v`, `--verbose` / `--quiet` | mais/menos saída |
+| `--no-color` | sem cor (equivale a `NO_COLOR`) |
+| `-sc`, `--show-config` | mostrar a configuração |
+| `--sync-db [PASTA]` | sincronizar o índice local |
+| `--find-duplicates [PASTA]` | duplicatas por conteúdo |
+| `--watch [PASTA]` | acompanhar novidades |
+
+Códigos de saída: `0` ok, `1` falha, `2` uso incorreto, `130`
+Ctrl+C/EOF, `10` em `update --check` quando há versão nova.
+
+## Conta
+
+### `login [--arquivo cookies.txt] [--regiao com.br] [--status]`
+
+Login guiado passo a passo: região da conta, onde pegar o cookie no
+computador (F12 → Rede → `cookie:`), colagem oculta, validação do
+formato e gravação restrita (0600) neste aparelho. Com login já
+guardado, mostra o estado e pergunta manter/trocar. `--arquivo` importa
+um `cookies.txt` (Netscape) exportado do navegador, só domínios
+`amazon.*`, recusando vencido. Detalhes: [LOGIN.md](LOGIN.md).
+
+### `auth` (aliases `user`, `account`, `me`, `info`) `[--json]`
+
+Estado do login guardado, sem nunca expor o valor do cookie. Sai `1`
+se não houver sessão.
+
+### `logout [-y]`
+
+Apaga a sessão guardada neste aparelho (pede confirmação no terminal).
+
+## Baixar e buscar
+
+### `dl <url|asin> [...] [@lista.txt] [flags]`
+
+Baixa faixa, álbum, playlist ou artista. Aceita vários alvos e
+`@arquivo` com um alvo por linha. Cabeçalho em painel com ASIN,
+qualidade pedida, destino (pasta base) e modo paralelo. Sem login,
+erro claro mandando rodar `amdl login`.
+
+Flags comuns de download (também em `search`, `lucky`, `sync-*`,
+`fila baixar`): `-d/--directory`, `-q/--quality {0,1,2}` (SD/HD/Ultra
+HD), `--dry-run`, `--multi-tags/--no-multi-tags`,
+`--max-workers/--concurrency`, `--segment-workers`, `--download-parts`,
+`--adaptive-workers`, `--no-pipeline`, `--check-storage/
+--no-check-storage`, `--no-fallback`, `--albums-only`, `--no-m3u`,
+`--no-db`, `--playlist-as-albums`, `-ff/--folder-format`,
+`-tf/--track-format`, `--no-lyrics`, `--no-lrc-files`,
+`--og-cover/--no-og-cover`, `--no-cover`, `--limit-rate`, `--delay`,
+`--proxy`, `--events`, `--on-complete`, `--on-error`, `--on-finish`.
+Só no `dl`: `--tag-only`, `--no-sentinel`.
+
+### `search <termo> [-t track|album|artist|playlist] [-n N]`
+
+Busca no catálogo (aliases `i`, `interactive`, `fun`).
+
+### `lucky <termo> [-t tipo] [-n N]`
+
+Baixa o primeiro resultado da busca.
+
+### `sync-playlist <url> [-y] [--every MIN]` · `sync-favorites`
+
+Sincroniza playlist/favoritos com a biblioteca (aliases `sp`/`sf`).
+
+### `import-playlist <arquivo> [-n nome] [--auto] [--dry-run]`
+
+Importa lista TXT/CSV/JSON. `--dry-run` confere os itens sem baixar;
+casar com o catálogo depende de busca verificada na conta real.
+
+### `export-playlist <url|pasta> -o arquivo [--force]`
+
+Exporta manifesto Ultra Playlist. Pasta local exporta de verdade;
+URL depende do catálogo verificado.
+
+### `artists` · `watch` · `retry [pasta]`
+
+Artistas da biblioteca, acompanhar novidades, retomar incompletos
+(lê os `.missing.txt`).
+
+### `fila adicionar <url> [...]` · `listar` · `repetir` · `limpar [--falhados]` · `baixar`
+
+Fila persistente de links no perfil atual.
+
+## Biblioteca local (executa de verdade, sem conta)
+
+Todos aceitam `[pasta]` (padrão: `directory` do config), `--dry-run`
+onde faz sentido e `--json` para saída de máquina.
+
+- `tags` — retag retroativo: `--offline`, `--multi-tags/
+  --no-multi-tags`, `--suggest-names`, `--report [arquivo]`,
+  `--continuous-track-numbers`, `--tags-only/--covers-only/--both`,
+  `--force-covers`, `--limit`, `--max-workers`. Nunca apaga valor
+  existente com vazio.
+- `lyrics` — letras retroativas: grava `.lrc` da letra embutida
+  (FLAC/MP3 USLT/M4A ©lyr); `--force`, `--provedor`, `--refazer-pausas`,
+  `--limit`.
+- `duplicates` (`dups`) — duplicatas por conteúdo; `--por-isrc`, `--json`.
+- `cleanup` (`clean`) — simula por padrão; `--apagar` remove sobras de
+  download e pastas vazias; `--idade HORAS` só as mais velhas.
+- `organize` (`rename`) — move para `Artista/Álbum/NN. Título` pelas
+  tags, levando o `.lrc`; simulação prevê colisões.
+- `library` (`lib`) / `stats [--artistas]` / `scan` — biblioteca,
+  estatísticas e varredura, com `--json`.
+- `inspect <arquivo|pasta>` — qualidade real, formato e tags por
+  arquivo; `--resumo`, `--completo`, `--json`. Arquivo corrompido não
+  derruba a pasta.
+- `sync-db` — índice local em `catalogo-local.json` no perfil.
+
+## Programa
+
+- `config [show|path|get|set|reset|completar|perfis|preferencias]`
+  (alias `cfg`) — mesma tabela de chaves dos irmãos; `set` valida e
+  preserva comentários; credencial é recusada aqui (use `amdl login`).
+- `doctor` (`check`) `[--json] [--fix]` — diagnóstico em painel:
+  versão, Python, ultra-core, login, região, Widevine, pasta,
+  qualidade; `--fix` cria a pasta e completa o config.
+- `perfil [nome]` / `perfis` — perfis separados (config, login, fila).
+- `completion bash|zsh|fish` — script de completar comandos.
+- `update [--check] [--json]` — verifica versão nova no PyPI.
+- `atalho` — dica do iOS/a-Shell.
+
+## Estado de validação
+
+Local: completo e testado offline. Catálogo/busca/manifesto/
+descriptografia: dependem de endpoint interno verificado na conta real
+e degradam com erro claro até lá — nenhum endpoint é inventado.

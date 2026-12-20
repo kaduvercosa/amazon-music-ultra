@@ -22,7 +22,7 @@ def test_config_show_get_set(pasta_config, capsys):
 def test_doctor_sem_login(pasta_config, capsys):
     assert main(["doctor"]) == 0
     saida = capsys.readouterr().out
-    assert "widevine:" in saida and "ultra-core:" in saida
+    assert "Widevine" in saida and "ultra-core" in saida and "amdl login" in saida
 
 
 def test_dl_dry_run_nao_exige_login(pasta_config, capsys):

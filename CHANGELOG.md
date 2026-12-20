@@ -2,6 +2,19 @@
 
 ## Não lançado
 
+- Login guiado de verdade: `amdl login` mostra passo a passo onde pegar
+  o cookie (computador e iPhone/iPad), aceita colagem oculta ou
+  `--arquivo cookies.txt`, valida formato/cookie de sessão/vencimento
+  com erro claro e guarda 0600; `amdl auth` mostra o estado sem expor
+  segredo. Documentação completa em `docs/LOGIN.md`, README e
+  `docs/COMANDOS.md` reescritos, `docs/config.example.ini` novo.
+- Paridade com os irmãos: home/doctor/assistente nas 6 etapas em
+  painéis do ultra-core (accent só em comando/rótulo), config na tabela
+  comum do núcleo + extras Amazon, aliases, flags comuns de download,
+  fila local, import/export-playlist, update, `config
+  path/completar/preferencias`, modos locais com `--json`, erro de uso
+  em pt-BR (saída 2), licença SPDX e Ruff ampliado.
+
 - Correções do review do PR #1 (devin-ai, 9 apontamentos): `config set`
   respeita `--perfil`; assistente acessível por `config reset`/`-r` e na
   primeira execução interativa; comandos locais executam de verdade

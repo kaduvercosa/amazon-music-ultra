@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import shutil
+import time
 from collections import Counter, defaultdict
 
 EXTENSOES = (".flac", ".m4a", ".mp3", ".ogg", ".opus")
@@ -140,7 +141,7 @@ def artistas(raiz: str) -> list[tuple[str, int]]:
     return sorted(contagem.items(), key=lambda item: (-item[1], item[0].lower()))
 
 
-def limpeza(raiz: str, *, apagar: bool = False) -> dict[str, list[str]]:
+def limpeza(raiz: str, *, apagar: bool = False, idade_horas: float | None = None) -> dict[str, list[str]]:
     """Temporários de download e pastas vazias; só apaga com ``apagar``."""
     temporarios: list[str] = []
     for pasta, _sub, arquivos in os.walk(raiz):
@@ -153,6 +154,10 @@ def limpeza(raiz: str, *, apagar: bool = False) -> dict[str, list[str]]:
                 base.endswith(ext + temp) for ext in EXTENSOES for temp in TEMPORARIOS
             )
             if eh_sobra and os.path.isfile(caminho):
+                if idade_horas is not None:
+                    idade = (time.time() - os.path.getmtime(caminho)) / 3600
+                    if idade < idade_horas:
+                        continue
                 temporarios.append(caminho)
     vazias: list[str] = []
     for pasta, subpastas, arquivos in os.walk(raiz, topdown=False):

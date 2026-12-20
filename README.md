@@ -3,14 +3,18 @@
 Downloader de terminal para o Amazon Music (HD/Ultra HD), irmão do
 [qobuz-dl-ultra](https://github.com/kaduvercosa/qobuz-dl-ultra) e do
 [tidal-dl-ultra](https://github.com/kaduvercosa/tidal-dl-ultra), sobre o
-[ultra-core](https://github.com/kaduvercosa/ultra-core): mesma organização,
-mesmos comandos/modos, mesmo terminal e mesma complexidade. Só diverge o
-que a plataforma impõe: login por cookie da própria conta, catálogo por
-ASIN e stream protegido por Widevine.
+[ultra-core](https://github.com/kaduvercosa/ultra-core): mesma organização
+por domínios, mesmos comandos/modos, mesmo assistente, mesmo terminal
+(painéis com `accent_color`, árvore de downloads paralelos, resumo
+explicado) e mesma complexidade. Só diverge o que a plataforma impõe:
+login pela sessão da própria conta, catálogo por ASIN e stream protegido
+por Widevine.
 
-> Estado: esqueleto completo e validado offline. Catálogo, manifesto e
-> descriptografia dependem de validação contra a conta real (endpoints
-> internos não documentados); até lá degradam com erro claro, sem
+> **Estado honesto:** a parte local está completa e validada offline
+> (assistente, login guiado, config, biblioteca, tags/letras retroativas,
+> manutenção, fila, doctor). Catálogo, busca, manifesto e descriptografia
+> dependem de validação contra a conta real — os endpoints internos do
+> Amazon Music não são públicos — e até lá degradam com erro claro, sem
 > inventar endpoint, campo ou qualidade. Ver `SKILL.md`.
 
 ## Instalação
@@ -21,26 +25,92 @@ pip install amazon-music-ultra
 pip install 'amazon-music-ultra[widevine]'
 ```
 
-Núcleo 100% Python puro: instala no a-Shell (iOS/iPadOS) sem compilar
-nada. Sem o extra Widevine o programa abre, configura e diagnostica;
-só o download protegido falha, com erro nomeando o que falta.
+Para testar a versão em desenvolvimento no a-Shell (iPhone/iPad):
+
+```bash
+git clone https://github.com/kaduvercosa/amazon-music-ultra.git
+cd amazon-music-ultra
+pip install -e .
+amdl
+```
+
+Núcleo 100% Python puro: instala no a-Shell sem compilar nada. Sem o
+extra Widevine o programa abre, configura, faz login e diagnostica; só
+o download protegido falha, com erro nomeando o que falta.
+
+## Início rápido
+
+```bash
+amdl login        # entrar com a sessão da sua conta (passo a passo guiado)
+amdl dl https://music.amazon.com.br/albums/B077FLX9ZQ
+amdl doctor       # diagnóstico (login, Widevine, ultra-core, pasta)
+```
+
+Na primeira execução interativa, o assistente de configuração abre
+sozinho: cor de destaque, login (pulável), pasta, qualidade, nomes com
+exemplo, preferências e resumo. Para refazer: `amdl config reset`.
+
+## Login
+
+O Amazon Music não tem login público para terceiros, então o programa
+usa a sessão da sua própria conta no navegador — nunca sua senha.
+`amdl login` guia tudo na tela: região da conta, onde pegar o cookie no
+computador (F12 → Rede → `cookie:`), colagem oculta, validação do
+formato e gravação restrita neste aparelho. Também aceita
+`amdl login --arquivo cookies.txt` exportado do navegador. No
+iPhone/iPad, pegue o cookie num computador e cole no a-Shell.
+
+Passo a passo completo, com erros comuns e segurança:
+[docs/LOGIN.md](docs/LOGIN.md). Conferir/trocar/sair: `amdl auth`,
+`amdl login`, `amdl logout`.
 
 ## Uso
 
 ```bash
-amdl                      # home com todos os comandos
-amdl config reset         # assistente de primeira configuração
-amdl login                # guarda o cookie da sua conta (digitação oculta)
-amdl doctor               # diagnóstico (login, Widevine, ultra-core)
-amdl dl https://music.amazon.com.br/albums/B077FLX9ZQ
-amdl dl <url> --dry-run   # simula sem baixar nem gravar
+amdl                                   # home com todos os comandos e a sessão
+amdl search "the weeknd" -t album      # buscar no catálogo
+amdl dl <url|asin> [<url> ...]         # baixar (vários alvos, @lista.txt)
+amdl dl <url> --dry-run                # simula sem baixar nem gravar
+amdl dl <url> -q 2 --multi-tags        # Ultra HD, tags com vários valores
+amdl sync-playlist <url>               # sincronizar playlist
+amdl import-playlist lista.txt --dry-run
+amdl fila adicionar <url> && amdl fila baixar
+amdl tags ~/Musicas --offline          # retag retroativo local
+amdl lyrics ~/Musicas                  # letras retroativas
+amdl duplicates ~/Musicas              # duplicatas por conteúdo
+amdl cleanup ~/Musicas                 # simula; --apagar remove
+amdl organize ~/Musicas --dry-run
+amdl inspect ~/Musicas --json
 amdl config show
 amdl config set directory "$PWD/Amazon Music Downloads"
+amdl config set region com.br
+amdl --perfil casa doctor              # perfil de configuração separado
 ```
 
-Qualidade pedida por tier (SD/HD/Ultra HD); a qualidade mostrada em
-terminal, tags e pasta é sempre a real do conteúdo, por faixa, nunca o
-teto do tier.
+Referência completa de comandos, flags e códigos de saída:
+[docs/COMANDOS.md](docs/COMANDOS.md). Exemplo comentado de config:
+[docs/config.example.ini](docs/config.example.ini).
+
+## Qualidade
+
+Qualidade pedida por tier (0=SD, 1=HD, 2=Ultra HD); a qualidade mostrada
+em terminal, tags, resumo e nome da pasta é sempre a **real do conteúdo,
+por faixa**, nunca o teto do tier. Álbum/playlist com qualidades mistas
+mostra as qualidades distintas agrupadas.
+
+## Configuração
+
+Mesma tabela de chaves dos irmãos (via ultra-core): `directory`,
+`quality`, `accent_color`, `folder_format`, `track_format`,
+`max_workers`, letras/capas/hooks etc., mais os extras da plataforma
+(`region`, `widevine_cdm`). Credencial nunca mora no `config.ini`.
+
+```bash
+amdl config show          # tudo, em painel
+amdl config path          # onde fica o config.ini
+amdl config completar     # acrescenta chaves que faltam, sem mudar nada
+amdl config preferencias  # assistente guiado
+```
 
 ## Licença
 

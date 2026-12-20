@@ -27,13 +27,18 @@ para o a-Shell).
   catálogo/busca/manifesto/sessão, campos reais, codec/taxa do stream,
   descriptografia Widevine e suporte no iPhone/a-Shell. Cada caminho
   degrada com `NaoVerificadoError`/`WidevineIndisponivelError` claro.
-- Repositório `kaduvercosa/amazon-music-ultra` criado por Eduardo e
-  conteúdo na branch `master`; PR #1 (`master` -> `main`) aberto por ele.
-  Workflows ainda não estão no repositório (ferramenta sem permissão de
-  Workflows, 403): Eduardo cola os 4 arquivos de `.github/workflows/` e
-  troca a branch padrão para `master`; pending publisher do PyPI também
-  é manual dele, como nos irmãos. Sem os workflows, o CI do PR não roda
-  testes/qualidade — só o check do dependabot.
+- Repositório `kaduvercosa/amazon-music-ultra` na branch `master`
+  (padrão), workflows colados por Eduardo e rodando. Pending publisher
+  do PyPI continua manual dele, como nos irmãos; nada publicado ainda.
+- Login guiado (2026-12-20): `amdl login` explica onde pegar o cookie
+  (F12 > Rede > cookie:), aceita colagem oculta ou `--arquivo
+  cookies.txt`, valida formato/sessão/vencimento offline e guarda
+  0600; `docs/LOGIN.md` é a referência. Validação no servidor segue
+  pendente de endpoint verificado — dito na tela, nunca fingida.
+- Paridade de superfície: home/doctor/assistente em painéis do
+  ultra-core, config na tabela comum do núcleo + extras, aliases,
+  fila local, import/export-playlist, update, config
+  path/completar/preferencias, modos locais com --json.
 
 ## 3. Regras vigentes
 
@@ -58,3 +63,4 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
   saída do módulo, completion executável, link quebrado, cookie 0600 e
   login oculto) e segunda rodada com 7 apontamentos do código de correção,
   com regressões em `tests/unit/test_review_pr1.py`.
+- 2026-12-20: paridade/login guiado/docs (queixa: básico demais, sem login nem documentação).
