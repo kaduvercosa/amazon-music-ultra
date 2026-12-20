@@ -1,11 +1,11 @@
 """Login Amazon: sessão da própria conta, guardada localmente.
 
-Diferente do PKCE do Tidal e do OAuth/manual do Qobuz, o Amazon Music
-não oferece fluxo público de autorização para terceiros (a API oficial
-é beta fechado para parceiros). Os projetos de referência usam a sessão
-da própria conta do usuário. Aqui o login guarda o cabeçalho de cookie
-da sessão do navegador (nunca senha), em ``credentials.json`` com
-permissão restrita (0600, gravação atômica).
+Login principal é o OAuth de aparelho (``amazon_dl.api.oauth``, desenho
+dos projetos de referência): URL no navegador, colagem da URL final,
+tokens guardados e renovação sozinha. O cookie da sessão do navegador
+continua como alternativa documentada (``amdl login --cookie``). Nunca
+senha, em ``credentials.json`` com permissão restrita (0600, gravação
+atômica).
 
 Valida de verdade, offline: formato do cabeçalho colado (com/sem
 ``Cookie:``, aspas, espaços), arquivo ``cookies.txt`` Netscape filtrando
@@ -47,11 +47,20 @@ _PREFIXOS_SESSAO = ("ubid-", "at-", "x-")
 
 @dataclass
 class Sessao:
-    cookie: str
+    cookie: str = ""
     nomes: list[str] = field(default_factory=list)
     regiao: str = ""
     origem: str = "colado"
     expira_em: int | None = None
+    # OAuth de aparelho (metodo="oauth"); vazio no login por cookie.
+    metodo: str = "cookie"
+    access_token: str = ""
+    refresh_token: str = ""
+    token_expira_em: int | None = None
+    device_serial: str = ""
+    adp_token: str = ""
+    device_private_key: str = ""
+    cliente_nome: str = ""
 
     @property
     def tem_cookie_de_sessao(self) -> bool:
@@ -186,6 +195,14 @@ def salvar_sessao(sessao: Sessao, pasta: str | None = None) -> str:
         "cookie": sessao.cookie,
         "regiao": sessao.regiao,
         "origem": sessao.origem,
+        "metodo": sessao.metodo,
+        "access_token": sessao.access_token,
+        "refresh_token": sessao.refresh_token,
+        "token_expira_em": sessao.token_expira_em,
+        "device_serial": sessao.device_serial,
+        "adp_token": sessao.adp_token,
+        "device_private_key": sessao.device_private_key,
+        "cliente_nome": sessao.cliente_nome,
         "guardado_em": int(time.time()),
     }
     fd, temporario = tempfile.mkstemp(dir=pasta_destino, prefix=".credentials-", suffix=".tmp")
@@ -226,23 +243,47 @@ def carregar_cookie(pasta: str | None = None) -> str:
     return str(_ler_dados(pasta).get("cookie", ""))
 
 
+def carregar_sessao(pasta: str | None = None) -> Sessao:
+    dados = _ler_dados(pasta)
+    cookie = str(dados.get("cookie", ""))
+    expira = dados.get("token_expira_em")
+    return Sessao(
+        cookie=cookie,
+        nomes=[p.split("=", 1)[0].strip() for p in cookie.split(";") if "=" in p],
+        regiao=str(dados.get("regiao", "")),
+        origem=str(dados.get("origem", "")),
+        metodo=str(dados.get("metodo", "") or ("cookie" if cookie else "")),
+        access_token=str(dados.get("access_token", "")),
+        refresh_token=str(dados.get("refresh_token", "")),
+        token_expira_em=expira if isinstance(expira, int) else None,
+        device_serial=str(dados.get("device_serial", "")),
+        adp_token=str(dados.get("adp_token", "")),
+        device_private_key=str(dados.get("device_private_key", "")),
+        cliente_nome=str(dados.get("cliente_nome", "")),
+    )
+
+
 def tem_login(pasta: str | None = None) -> bool:
-    return bool(carregar_cookie(pasta))
+    sessao = carregar_sessao(pasta)
+    return bool(sessao.cookie or sessao.refresh_token or sessao.access_token)
 
 
 def estado_login(pasta: str | None = None) -> dict[str, object]:
     """Estado para doctor/home, sem nunca expor o valor do cookie."""
     dados = _ler_dados(pasta)
-    cookie = str(dados.get("cookie", ""))
-    if not cookie:
+    sessao = carregar_sessao(pasta)
+    if not (sessao.cookie or sessao.refresh_token or sessao.access_token):
         return {"logado": False}
-    nomes = [p.split("=", 1)[0].strip() for p in cookie.split(";") if "=" in p]
     return {
         "logado": True,
-        "cookies": len(nomes),
-        "tem_cookie_de_sessao": Sessao(cookie=cookie, nomes=nomes).tem_cookie_de_sessao,
-        "regiao": str(dados.get("regiao", "")),
-        "origem": str(dados.get("origem", "")),
+        "metodo": sessao.metodo,
+        "cookies": len(sessao.nomes),
+        "tem_cookie_de_sessao": sessao.tem_cookie_de_sessao,
+        "tem_refresh_token": bool(sessao.refresh_token),
+        "token_expira_em": sessao.token_expira_em,
+        "cliente_nome": sessao.cliente_nome,
+        "regiao": sessao.regiao,
+        "origem": sessao.origem,
         "guardado_em": dados.get("guardado_em"),
         "arquivo": _caminho(pasta),
     }
@@ -260,7 +301,7 @@ def validar(pasta: str | None = None) -> None:
     if not tem_login(pasta):
         raise AuthError(
             "sem login: rode `amdl login` e siga o passo a passo "
-            "(ele mostra onde pegar o cookie da sua conta)"
+            "(abre a URL de login no navegador e cola a URL final)"
         )
     raise NaoVerificadoError(
         "sessão guardada, mas a validação contra a conta real ainda é "

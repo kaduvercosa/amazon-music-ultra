@@ -124,10 +124,10 @@ def test_cookie_nasce_restrito_e_login_oculto(pasta_config, monkeypatch):
     os.chmod(caminho, 0o644)
     auth.salvar_cookie("a=c", pasta_config)
     assert stat.S_IMODE(os.stat(caminho).st_mode) == 0o600
-    monkeypatch.setattr("amazon_dl.cli.getpass.getpass", lambda prompt="": "session-id=x")
+    monkeypatch.setattr("amazon_dl.cli.login.getpass.getpass", lambda prompt="": "session-id=x")
     respostas = iter(["trocar", "com.br"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(respostas))
-    assert main(["login"]) == 0
+    assert main(["login", "--cookie"]) == 0
     assert auth.carregar_cookie(pasta_config) == "session-id=x"
     with pytest.raises(SystemExit):
         main(["login", "--cookie", "x=y"])

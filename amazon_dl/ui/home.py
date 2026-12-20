@@ -15,8 +15,8 @@ GRUPOS: list[tuple[str, list[tuple[str, str]]]] = [
     (
         "Conta",
         [
-            ("login", "entrar com a sessão da sua conta (passo a passo guiado)"),
-            ("auth / user / me", "estado do login guardado, sem expor o cookie"),
+            ("login", "entrar pelo navegador (OAuth, passo a passo guiado)"),
+            ("auth / user / me", "estado do login guardado, sem expor segredo"),
             ("logout", "apagar a sessão guardada neste aparelho"),
             ("config reset", "assistente de primeira configuração"),
             ("doctor", "diagnóstico (login, Widevine, ultra-core, pasta)"),
@@ -102,7 +102,7 @@ def home_texto(
         ap.painel(
             "Início rápido",
             linhas=[
-                "1. amdl login: entra com a sessão da sua conta (guiado)",
+                "1. amdl login: abre a URL, você entra no navegador e cola a URL final",
                 "2. amdl dl <url do álbum/faixa/playlist>: baixa",
                 "3. amdl doctor: confere login, Widevine e pasta",
                 "Sem conta à mão: amdl config reset configura e pula o login.",
@@ -116,7 +116,7 @@ def home_texto(
             "Ajuda",
             linhas=[
                 "amdl <comando> --help: opções e exemplo de cada comando",
-                "amdl login --help: como pegar o cookie, passo a passo",
+                "amdl login --help: login OAuth e alternativa por cookie, passo a passo",
                 "docs/LOGIN.md e docs/COMANDOS.md: referência completa",
             ],
         )

@@ -2,6 +2,13 @@
 
 ## Não lançado
 
+- Login OAuth de aparelho como principal, igual aos projetos de
+  referência: `amdl login` mostra a URL, o usuário entra no navegador,
+  cola a URL final (maplanding) com colagem oculta, o programa troca
+  o código por tokens registrando o aparelho e renova sozinho; cookie
+  vira alternativa (`--cookie`/`--arquivo`), oferecida na hora se o
+  OAuth for recusado. Fluxo ainda não verificado na conta real.
+
 - Login guiado de verdade: `amdl login` mostra passo a passo onde pegar
   o cookie (computador e iPhone/iPad), aceita colagem oculta ou
   `--arquivo cookies.txt`, valida formato/cookie de sessão/vencimento

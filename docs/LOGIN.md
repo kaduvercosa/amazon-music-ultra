@@ -1,22 +1,53 @@
 # Login — passo a passo completo
 
-O Amazon Music não oferece login público para programas de terceiros
-(a API oficial é beta fechado para parceiros). Por isso, igual aos
-projetos de referência, o amazon-music-ultra usa **a sessão da sua
-própria conta no navegador**. Ele nunca pede nem usa sua senha.
+O login principal é **OAuth de aparelho**, igual aos projetos de
+referência: o programa mostra a URL de login da Amazon, você entra no
+navegador, cai numa página em branco e cola a URL completa dela. O
+programa troca o código por tokens, registra este aparelho na sua
+conta e renova o acesso sozinho. **Ele nunca pede nem usa sua senha**
+— senha e código de verificação (2FA) ficam só no navegador.
 
-## O caminho curto
+> Estado honesto: esse é o fluxo interno do app mobile, não um fluxo
+> público para terceiros, e ainda não foi verificado contra a conta
+> real. Se a Amazon recusar, o programa nomeia o passo e oferece a
+> alternativa por cookie na hora.
+
+## O caminho curto (OAuth)
 
 ```bash
 amdl login
 ```
 
-O comando guia tudo na tela: escolhe a região da conta, mostra onde
-pegar o cookie, aceita a colagem oculta, valida o formato e guarda a
-sessão só neste aparelho (`credentials.json`, permissão 0600). Se já
-houver login guardado, ele mostra o estado e pergunta se mantém ou troca.
+1. Escolha a região da conta (Enter mantém `com.br`).
+2. Abra a URL que o programa mostrar, no navegador que quiser — no
+   iPhone/iPad, o Safari mesmo, sem precisar de computador.
+3. Faça login na sua conta Amazon (pode pedir a senha duas vezes e
+   um CAPTCHA; é o comportamento conhecido desse fluxo).
+4. Depois de entrar, o navegador cai numa **página em branco ou de
+   erro** (`maplanding`). Isso é normal.
+5. Copie a **URL completa** da barra de endereço dessa página e cole
+   no programa. A colagem fica oculta (não aparece na tela nem no
+   histórico do terminal).
 
-## Onde pegar o cookie (computador)
+O programa troca o código da URL por tokens, registra o aparelho e
+guarda tudo só neste aparelho (`credentials.json`, permissão 0600).
+O access token renova sozinho a partir do refresh token. Se já houver
+login guardado, ele mostra o estado e pergunta se mantém ou troca.
+
+Erros comuns que o programa detecta e nomeia: colar texto que não é
+URL, colar a URL da página de login em vez da final, ou URL sem o
+código de autorização (copiada cortada antes do `?`).
+
+## Alternativa: cookie da sessão do navegador
+
+Se o OAuth for recusado, dá para entrar com o cookie da sessão já
+logada no navegador:
+
+```bash
+amdl login --cookie
+```
+
+No computador:
 
 1. Abra <https://music.amazon.com.br> (ou o domínio da sua região) e
    faça login na sua conta.
@@ -29,18 +60,14 @@ houver login guardado, ele mostra o estado e pergunta se mantém ou troca.
 6. Copie o **valor inteiro** depois de `cookie:` — é uma linha longa,
    com vários `nome=valor` separados por `;`, começando geralmente com
    `session-id=...`.
-7. Rode `amdl login`, escolha a região e cole quando pedir. A colagem
-   fica oculta (não aparece na tela nem no histórico do terminal).
+7. Rode `amdl login --cookie`, escolha a região e cole quando pedir.
 
-Erros comuns que o programa detecta e nomeia: colar a URL da página,
-colar JSON, colar só um pedaço sem `=`, ou material sem nenhum cookie
-de sessão conhecido (`session-id`, `at-main`, `x-main`, `ubid-*`) —
-nesse caso ele avisa e só guarda se você confirmar.
+No iPhone/iPad não há F12: prefira o OAuth acima, que funciona no
+Safari. Para o cookie, faça os passos num computador e transfira o
+texto direto para o aparelho, apagando qualquer cópia intermediária
+em seguida (não deixe a sessão em nota sincronizada).
 
 ## Alternativa: arquivo cookies.txt
-
-Se preferir exportar os cookies do navegador (extensão de exportação
-no formato Netscape):
 
 ```bash
 amdl login --arquivo cookies.txt
@@ -50,19 +77,10 @@ Só os cookies de domínios `amazon.*` são guardados; o resto do arquivo
 é ignorado. Arquivo vencido é recusado com erro claro: faça login de
 novo no navegador, exporte outra vez e repita.
 
-## No iPhone/iPad (a-Shell)
-
-Não há F12 no Safari do iOS. Faça os passos do computador uma vez e
-transfira o texto direto para o aparelho e apague qualquer cópia
-intermediária em seguida (não deixe a sessão em nota sincronizada),
-depois rode `amdl login` no a-Shell e cole. Ou exporte o
-`cookies.txt` no computador, transfira o arquivo e use
-`amdl login --arquivo cookies.txt`.
-
 ## Conferir, trocar e sair
 
 ```bash
-amdl auth          # estado do login (nunca mostra o valor do cookie)
+amdl auth          # estado do login (nunca mostra segredo)
 amdl login         # manter ou trocar a sessão guardada
 amdl logout        # apagar a sessão deste aparelho
 amdl doctor        # diagnóstico completo
@@ -80,10 +98,10 @@ amdl config set region com.br
 
 ## Segurança
 
-- A sessão fica só no seu aparelho, em arquivo restrito (0600), fora do
-  `config.ini`. Nunca compartilhe o cookie: quem tem ele entra na sua
-  conta.
-- Se a sessão vencer ou você trocar a senha, rode `amdl login` de novo.
-- A validação do formato é local e real. A conferência da sessão no
-  servidor depende de endpoint interno ainda não verificado na conta
+- Tokens e cookie ficam só no seu aparelho, em arquivo restrito
+  (0600), fora do `config.ini`. Nunca compartilhe a URL final do
+  login, o cookie ou os tokens: quem tem um deles entra na sua conta.
+- Se trocar a senha ou desautorizar o aparelho, rode `amdl login` de
+  novo.
+- Catálogo, busca e manifesto ainda dependem de validação na conta
   real — o programa diz isso na tela em vez de fingir que conferiu.
