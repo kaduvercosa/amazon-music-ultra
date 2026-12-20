@@ -8,7 +8,9 @@ sozinho. Alternativas documentadas: colar o cabeçalho Cookie
 (``--cookie``) ou arquivo cookies.txt (``--arquivo``). Pular só no
 assistente.
 
-A colagem é oculta (getpass), cada formato é validado com erro
+A colagem é oculta e lida em modo cru do terminal (sem eco e sem o
+limite de linha do modo canônico, que no a-Shell quebrava a colagem
+da URL longa), cada formato é validado com erro
 nomeando o problema e nada é gravado se a troca falhar. O fluxo OAuth
 ainda não foi verificado na conta real — dito na tela, sem fingir, e
 com a alternativa do cookie oferecida se a Amazon recusar.
@@ -16,7 +18,11 @@ com a alternativa do cookie oferecida se a Amazon recusar.
 
 from __future__ import annotations
 
+import codecs
 import getpass
+import os
+import select
+import sys
 import warnings
 from collections.abc import Callable
 
@@ -28,14 +34,159 @@ Perguntar = Callable[[str], str]
 Oculto = Callable[[str], str]
 
 
+# Teto generoso para a colagem (URL final tem centenas de caracteres;
+# cookie, poucos milhares). Acima disso é colagem errada, não segredo.
+_LIMITE_COLAGEM = 65536
+# Depois de um Enter, quanto esperar por continuação da colagem antes
+# de concluir: colar no a-Shell pode entregar a URL em pedaços e até
+# com quebra de linha no meio; Enter de verdade não traz nada atrás.
+_ESPERA_CONTINUACAO = 0.25
+
+
+def _abrir_tty() -> int | None:
+    """Descritor do terminal de controle, ou None sem terminal."""
+    try:
+        return os.open("/dev/tty", os.O_RDWR)
+    except OSError:
+        pass
+    try:
+        fd = sys.stdin.fileno()
+    except (AttributeError, OSError, ValueError):
+        return None
+    return fd if os.isatty(fd) else None
+
+
+def _ler_oculto_tty(fd: int, prompt: str) -> str:
+    """Lê a colagem em modo cru: sem eco, sem limite de linha.
+
+    O ``getpass`` lê em modo canônico, cujo buffer de linha e cuja
+    entrega em pedaços quebram a colagem longa no a-Shell (a URL
+    final do OAuth tem centenas de caracteres e chegava cortada ou
+    travada). Aqui o terminal vai para modo cru (sem eco, sem
+    canônico, Ctrl+C continua valendo), a leitura aceita a colagem
+    em rajadas de qualquer tamanho, ignora quebra de linha que venha
+    no meio da rajada e os marcadores de colagem do terminal
+    (bracketed paste), e só conclui no Enter sem continuação atrás.
+    Nada do segredo é ecoado: só um ponto a cada 64 caracteres, para
+    a pessoa saber que a colagem chegou.
+    """
+    import termios
+
+    anterior = termios.tcgetattr(fd)
+    cru = termios.tcgetattr(fd)
+    # lflag: sem eco, sem canônico e sem sinal — Ctrl+C/Ctrl+D chegam
+    # como byte e são tratados aqui, igual em qualquer terminal.
+    cru[3] &= ~(termios.ECHO | termios.ICANON | termios.ISIG | termios.IEXTEN)
+    cru[6][termios.VMIN] = 1
+    cru[6][termios.VTIME] = 0
+    caracteres: list[str] = []
+    pontos = 0
+    decodificador = codecs.getincrementaldecoder("utf-8")("replace")
+    pendente = ""
+    try:
+        termios.tcsetattr(fd, termios.TCSANOW, cru)
+        os.write(fd, prompt.encode("utf-8", "replace"))
+        while True:
+            bruto = os.read(fd, 4096)
+            if not bruto:
+                raise EOFError
+            texto = pendente + decodificador.decode(bruto)
+            pendente = ""
+            indice = 0
+            concluiu = False
+            while indice < len(texto):
+                char = texto[indice]
+                indice += 1
+                if char == "\x1b":
+                    # Sequência do terminal (colagem sinalizada, setas):
+                    # consome até a letra final e ignora; o fim da
+                    # colagem sinalizada conclui como um Enter.
+                    resto = texto[indice:]
+                    if 0 < len(resto) < len("[200~") and (
+                        "[200~".startswith(resto) or "[201~".startswith(resto)
+                    ):
+                        # Marcador partido entre rajadas: espera o resto.
+                        pendente = "\x1b" + resto
+                        indice = len(texto)
+                        break
+                    if resto.startswith("[201~"):
+                        concluiu = True
+                        indice += len("[201~")
+                        break
+                    if resto.startswith("[200~"):
+                        indice += len("[200~")
+                        continue
+                    fim = 0
+                    while fim < len(resto) and not ("@" <= resto[fim] <= "~"):
+                        fim += 1
+                    indice += min(fim + 1, len(resto))
+                    continue
+                if char in ("\r", "\n"):
+                    # Quebra no meio da rajada é continuação da colagem;
+                    # Enter de verdade é o que não traz nada atrás.
+                    if indice < len(texto):
+                        continue
+                    prontos, _, _ = select.select([fd], [], [], _ESPERA_CONTINUACAO)
+                    if prontos:
+                        continue
+                    concluiu = True
+                    break
+                if char == "\x03":
+                    raise KeyboardInterrupt
+                if char == "\x04":
+                    if not caracteres:
+                        raise EOFError
+                    concluiu = True
+                    break
+                if char in ("\x7f", "\x08"):
+                    if caracteres:
+                        caracteres.pop()
+                    continue
+                if char < " " and char != "\t":
+                    continue
+                caracteres.append(char)
+                if len(caracteres) > _LIMITE_COLAGEM:
+                    raise AuthError(
+                        "a colagem passou do tamanho esperado e foi "
+                        "descartada sem guardar nada. Cole só a URL "
+                        "completa da página final do login"
+                    )
+                if len(caracteres) // 64 > pontos:
+                    pontos = len(caracteres) // 64
+                    os.write(fd, "•".encode())
+            if concluiu:
+                break
+    finally:
+        termios.tcsetattr(fd, termios.TCSANOW, anterior)
+        try:
+            os.write(fd, b"\n")
+        except OSError:
+            pass
+    return "".join(caracteres)
+
+
 def oculto_padrao(prompt: str) -> str:
     """Colagem oculta de verdade: sem eco desligável, recusa colar.
 
-    ``getpass`` avisa com ``GetPassWarning`` quando não consegue
-    desligar o eco e aceita a colagem visível mesmo assim. Segredo
-    (URL com código, cookie) não pode aparecer na tela: nesse caso
-    erro claro em vez de colagem exposta.
+    Segredo (URL com código, cookie) não pode aparecer na tela. Com
+    terminal POSIX, lê em modo cru (``_ler_oculto_tty``), que aceita
+    a colagem longa do a-Shell. Sem terminal ou sem ``termios``
+    (Windows), cai para o ``getpass`` recusando colagem visível:
+    ele avisa com ``GetPassWarning`` quando não consegue desligar o
+    eco e aceita mesmo assim — aqui isso vira erro claro.
     """
+    fd = _abrir_tty()
+    if fd is not None:
+        try:
+            import termios  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            try:
+                return _ler_oculto_tty(fd, prompt)
+            finally:
+                if fd > 2:
+                    os.close(fd)
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         try:
@@ -80,7 +231,9 @@ def instrucoes_oauth(url: str = "") -> list[str]:
         "3. Depois de entrar, o navegador cai numa página em branco",
         "   ou de erro (maplanding). Isso é normal.",
         "4. Copie a URL completa da barra de endereço dessa página",
-        "   e cole aqui. A colagem fica oculta.",
+        "   e cole aqui, depois aperte Enter. A colagem fica oculta",
+        "   (só aparecem pontinhos conforme ela chega) e o programa",
+        "   pega só o código de autorização de dentro da URL.",
         "",
         "O programa troca o código da URL por tokens, registra este",
         "aparelho na sua conta e renova o acesso sozinho. Se a Amazon",

@@ -38,6 +38,9 @@ para o a-Shell).
   guardados 0600). Cookie é alternativa (`--cookie`/`--arquivo`),
   oferecida se o OAuth recusar. NÃO verificado na conta real ainda —
   dito na tela, nunca fingido. `docs/LOGIN.md` é a referência.
+  Colagem oculta é leitura em modo cru do terminal
+  (`cli/login.py:_ler_oculto_tty`), não getpass: no a-Shell o modo
+  canônico quebrava a colagem da URL longa no aparelho real.
 - Paridade de superfície: home/doctor/assistente em painéis do
   ultra-core, config na tabela comum do núcleo + extras, aliases,
   fila local, import/export-playlist, update, config
@@ -68,3 +71,4 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
   com regressões em `tests/unit/test_review_pr1.py`.
 - 2026-12-20: paridade/login guiado/docs (queixa: básico demais, sem login nem documentação).
 - 2026-12-20: login OAuth de aparelho como principal (queixa: cookie manual sem saber como pegar; referência amzdl).
+- 2026-12-20: colagem da URL final em modo cru (queixa: colar no terminal do a-Shell sempre bugava; preferência dele: URL mesmo, programa pega o código).

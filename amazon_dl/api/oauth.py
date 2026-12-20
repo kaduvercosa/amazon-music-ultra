@@ -26,7 +26,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 import httpx
 
@@ -125,17 +125,28 @@ def iniciar(regiao: str = "com.br") -> FluxoOAuth:
 
 
 def extrair_codigo(url_colada: str) -> str:
-    """URL final colada -> authorization code; erro claro sem ecoar."""
-    texto = (url_colada or "").strip().strip('"').strip("'")
+    """URL final colada -> authorization code; erro claro sem ecoar.
+
+    A colagem no terminal pode partir a URL com espaços e quebras de
+    linha ou entregar a URL codificada; tudo isso é limpo antes de
+    procurar o código, que é a única parte aproveitada da URL.
+    """
+    texto = "".join((url_colada or "").split()).strip('"').strip("'")
+    if texto.lower().startswith(("https%3a", "http%3a")):
+        texto = unquote(texto)
     if not texto:
         raise AuthError("nada foi colado. Cole a URL completa da página final do login")
-    if not texto.startswith(("http://", "https://")):
+    if not texto.lower().startswith(("http://", "https://")):
         raise AuthError(
             "isso não é a URL final do login. Depois de entrar, o navegador "
             "cai numa página em branco (maplanding): copie a URL completa "
             "da barra de endereço e cole aqui"
         )
-    query = parse_qs(urlparse(texto).query)
+    partes = urlparse(texto)
+    query = parse_qs(partes.query)
+    if partes.fragment:
+        for chave, valores in parse_qs(partes.fragment).items():
+            query.setdefault(chave, valores)
     codigos = query.get("openid.oa2.authorization_code") or query.get("code") or []
     if not codigos or not codigos[0]:
         raise AuthError(
