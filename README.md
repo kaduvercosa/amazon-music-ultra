@@ -29,7 +29,8 @@ só o download protegido falha, com erro nomeando o que falta.
 
 ```bash
 amdl                      # home com todos os comandos
-amdl login                # guarda o cookie da sua conta
+amdl config reset         # assistente de primeira configuração
+amdl login                # guarda o cookie da sua conta (digitação oculta)
 amdl doctor               # diagnóstico (login, Widevine, ultra-core)
 amdl dl https://music.amazon.com.br/albums/B077FLX9ZQ
 amdl dl <url> --dry-run   # simula sem baixar nem gravar

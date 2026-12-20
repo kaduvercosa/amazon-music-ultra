@@ -28,10 +28,18 @@ def salvar_cookie(cookie: str, pasta: str | None = None) -> str:
     if not cookie or "=" not in cookie:
         raise AuthError("cookie vazio ou sem formato 'nome=valor; ...'")
     destino = _caminho(pasta)
-    os.makedirs(os.path.dirname(destino), exist_ok=True)
-    with open(destino, "w", encoding="utf-8") as fh:
-        json.dump({"cookie": cookie}, fh)
-    os.chmod(destino, stat.S_IRUSR | stat.S_IWUSR)
+    os.makedirs(os.path.dirname(destino), mode=0o700, exist_ok=True)
+    # Nasce restrito: 0600 já na criação (e fchmod cobre arquivo antigo
+    # com permissão larga), antes de qualquer byte do cookie ser gravado.
+    fd = os.open(destino, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+    try:
+        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fd = -1
+            json.dump({"cookie": cookie}, fh)
+    finally:
+        if fd >= 0:
+            os.close(fd)
     return destino
 
 

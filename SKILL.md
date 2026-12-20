@@ -27,10 +27,13 @@ para o a-Shell).
   catálogo/busca/manifesto/sessão, campos reais, codec/taxa do stream,
   descriptografia Widevine e suporte no iPhone/a-Shell. Cada caminho
   degrada com `NaoVerificadoError`/`WidevineIndisponivelError` claro.
-- Repositório ainda não criado no GitHub (ferramenta sem permissão,
-  403): Eduardo cria `kaduvercosa/amazon-music-ultra` e o conteúdo local
-  sobe em seguida; workflows e pending publisher do PyPI também são
-  manuais dele, como nos irmãos.
+- Repositório `kaduvercosa/amazon-music-ultra` criado por Eduardo e
+  conteúdo na branch `master`; PR #1 (`master` -> `main`) aberto por ele.
+  Workflows ainda não estão no repositório (ferramenta sem permissão de
+  Workflows, 403): Eduardo cola os 4 arquivos de `.github/workflows/` e
+  troca a branch padrão para `master`; pending publisher do PyPI também
+  é manual dele, como nos irmãos. Sem os workflows, o CI do PR não roda
+  testes/qualidade — só o check do dependabot.
 
 ## 3. Regras vigentes
 
@@ -50,3 +53,7 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
 ## Registro de alterações
 
 - 2026-12-20: criação do projeto (esqueleto completo offline).
+- 2026-12-20: correções dos 9 apontamentos do devin-ai no PR #1 (perfil,
+  assistente acessível, comandos locais reais, `%` em config, código de
+  saída do módulo, completion executável, link quebrado, cookie 0600 e
+  login oculto), com regressões em `tests/unit/test_review_pr1.py`.

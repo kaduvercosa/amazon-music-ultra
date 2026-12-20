@@ -8,6 +8,8 @@ foi gravado não se perde.
 
 from __future__ import annotations
 
+import getpass
+
 from amazon_dl.configuracao import settings as settings_mod
 from amazon_dl.configuracao.constants import QUALITY_LABELS, QUALITY_NAMES
 from amazon_dl.nucleo.exceptions import ConfigError
@@ -29,7 +31,12 @@ def executar(pasta: str | None = None, *, perguntar=_perguntar) -> int:
     try:
         settings.accent_color = perguntar("Cor de destaque", settings.accent_color)
         settings_mod.salvar(settings, pasta)
-        login = perguntar("Login (cole o cookie ou deixe vazio para pular)", "")
+        if perguntar is _perguntar:
+            login = getpass.getpass(
+                "Login (cole o cookie oculto ou deixe vazio para pular):\n- "
+            ).strip()
+        else:
+            login = perguntar("Login", "")
         if login:
             from amazon_dl.api import auth
 

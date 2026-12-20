@@ -68,6 +68,14 @@ def normalizar_pasta_download(caminho: str, chave: str = "directory") -> str:
     return expandido
 
 
+def pasta_perfil(nome: str) -> str:
+    """Pasta de um perfil nomeado; nome não pode escapar da pasta de perfis."""
+    limpo = (nome or "").strip()
+    if not limpo or limpo in (".", "..") or "/" in limpo or "\\" in limpo:
+        raise ConfigError(f"nome de perfil inválido: {nome!r}")
+    return os.path.join(pasta_config_padrao(), "perfis", limpo)
+
+
 def pasta_config_padrao() -> str:
     """Pasta de config do programa (perfil padrão)."""
     env = os.environ.get("AMAZON_MUSIC_ULTRA_CONFIG_DIR")
@@ -134,7 +142,7 @@ def caminho_config(pasta: str | None = None) -> str:
 
 def carregar(pasta: str | None = None) -> Settings:
     """Lê o config.ini; ausente = padrões. Chave desconhecida é ignorada."""
-    cfg = configparser.ConfigParser()
+    cfg = configparser.ConfigParser(interpolation=None)
     caminho = caminho_config(pasta)
     if os.path.isfile(caminho):
         cfg.read(caminho, encoding="utf-8")
@@ -152,7 +160,7 @@ def salvar(settings: Settings, pasta: str | None = None) -> str:
     settings.validate()
     destino_pasta = pasta or pasta_config_padrao()
     os.makedirs(destino_pasta, exist_ok=True)
-    cfg = configparser.ConfigParser()
+    cfg = configparser.ConfigParser(interpolation=None)
     cfg[SECAO] = {
         nome: str(getattr(settings, nome)).lower()
         if isinstance(getattr(settings, nome), bool)
