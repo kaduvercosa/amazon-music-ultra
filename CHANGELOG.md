@@ -2,6 +2,14 @@
 
 ## Não lançado
 
+- Autocorreção de caminho de container iOS antigo, igual aos irmãos:
+  `directory` gravado com o UUID de um container antigo e o mesmo
+  sufixo `Documents/...` é regravado uma vez como `~/Documents/...`
+  no `config.ini`, e o aviso de destino indisponível some nas
+  próximas execuções. Destino externo (iCloud/Arquivos) realmente
+  indisponível é preservado como está, sem regravar. O amazon não tem
+  `video_directory` (sem vídeo na plataforma). Confirmação no
+  iPhone/a-Shell real continua pendente.
 - Caminhos estáveis no Documents (iOS/a-Shell) e descoberta do
   `.wvd`: novo `configuracao/paths.py` no desenho do `paths.py` do
   qobuz — config e credenciais em `Documents/.amazon-music-ultra`,

@@ -114,7 +114,12 @@ Mesma tabela de chaves dos irmãos (via ultra-core): `directory`,
 (`region`, `widevine_cdm`). Credencial nunca mora no `config.ini`.
 `accent_color` aceita nome básico de cor (`red`, `vermelho`, `azul`)
 ou `R;G;B`; valor inválido cai na cor padrão com aviso e nunca
-bloqueia comando nenhum.
+bloqueia comando nenhum. No iOS/a-Shell, se o `directory` gravado
+apontar para um container antigo do app (o UUID muda a cada
+reinstalação) com o mesmo sufixo `Documents/...`, ele é regravado uma
+vez como `~/Documents/...` e o aviso de destino indisponível some;
+destino externo (iCloud/Arquivos) realmente indisponível é preservado
+como está, sem regravar.
 
 ```bash
 amdl config show          # tudo, em painel

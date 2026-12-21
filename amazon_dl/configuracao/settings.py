@@ -9,6 +9,9 @@ A normalização de pasta no iOS/a-Shell é a mesma correção dos irmãos
 (2026-12-15): ``~/...``, relativo e absoluto dentro do container sem
 ``/Documents`` resolvem para dentro de ``~/Documents``; pasta externa
 (iCloud/Arquivos) fica intacta; vazio/raiz é recusado nomeando a chave.
+Destino gravado de container antigo com o mesmo sufixo
+``Documents/...`` é regravado uma vez como ``~/Documents/...`` na
+leitura; externo realmente indisponível é preservado sem regravar.
 """
 
 from __future__ import annotations
@@ -205,6 +208,33 @@ def caminho_config(pasta: str | None = None) -> str:
     return paths.caminho_config(pasta)
 
 
+def _autocorrigir_container_antigo(cfg, secao: str, valores: dict, caminho: str) -> None:
+    """Regrava uma vez destino de container iOS antigo como portátil.
+
+    ``directory`` (e ``video_directory``, se um dia existir neste
+    programa) gravado com o UUID de um container antigo e o mesmo
+    sufixo ``Documents/...`` vira ``~/Documents/...`` no config.ini:
+    o destino é o mesmo no container atual e o aviso de destino
+    indisponível não volta nas próximas execuções. Destino externo
+    realmente indisponível (iCloud/Arquivos) é preservado como está,
+    sem regravar -- ele pode voltar a ficar disponível. Falha ao
+    gravar nunca bloqueia comando: vale em memória e a autocorreção
+    tenta de novo na próxima leitura.
+    """
+    for chave in ("directory", "video_directory"):
+        if chave not in valores or not cfg.has_option(secao, chave):
+            continue
+        bruto = cfg.get(secao, chave)
+        portatil = paths.caminho_portatil_container_antigo(bruto)
+        if not portatil or portatil == bruto.strip():
+            continue
+        valores[chave] = portatil
+        try:
+            cfg_core.definir(caminho, secao, chave, portatil, extras=CHAVES_EXTRAS)
+        except Exception:
+            pass  # autocorreção é conveniência; não bloqueia a leitura
+
+
 def carregar(pasta: str | None = None) -> Settings:
     caminho = caminho_config(pasta)
     valores: dict[str, object] = {}
@@ -236,6 +266,7 @@ def carregar(pasta: str | None = None) -> Settings:
                     "playlist_folder": DEFAULT_PLAYLIST_FOLDER_FORMAT,
                 },
             )
+            _autocorrigir_container_antigo(cfg, secao, valores, caminho)
         except cfg_core.ErroConfig as exc:
             raise ConfigError(str(exc)) from exc
     conhecidos = {k: v for k, v in valores.items() if k in _CAMPOS}
