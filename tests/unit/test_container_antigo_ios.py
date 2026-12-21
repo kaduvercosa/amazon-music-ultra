@@ -103,6 +103,25 @@ def test_fora_do_ios_nao_regrava(tmp_path, pasta_config, monkeypatch):
     assert open(caminho, encoding="utf-8").read() == antes
 
 
+def test_dry_run_nao_regrava_config(ios, pasta_config, capsys):
+    from amazon_dl import cli
+
+    antigo = f"{BASE}/{UUID_ANTIGO}/Documents/Amazon Music Downloads"
+    caminho = _gravar_config(pasta_config, antigo)
+    antes = open(caminho, encoding="utf-8").read()
+    assert cli.main(
+        ["dl", "https://music.amazon.com/albums/B077FLX9ZQ", "--dry-run"]
+    ) == 0
+    assert "dry-run" in capsys.readouterr().out
+    # Simulação não grava nada: arquivo idêntico, autocorreção fica
+    # para a primeira execução de verdade.
+    assert open(caminho, encoding="utf-8").read() == antes
+    s.carregar(pasta_config)
+    assert "directory = ~/Documents/Amazon Music Downloads" in open(
+        caminho, encoding="utf-8"
+    ).read()
+
+
 def test_helper_casos_de_borda(ios):
     f = paths.caminho_portatil_container_antigo
     assert f(f"{BASE}/{UUID_ANTIGO}/Documents/A/B") == "~/Documents/A/B"

@@ -208,7 +208,9 @@ def caminho_config(pasta: str | None = None) -> str:
     return paths.caminho_config(pasta)
 
 
-def _autocorrigir_container_antigo(cfg, secao: str, valores: dict, caminho: str) -> None:
+def _autocorrigir_container_antigo(
+    cfg, secao: str, valores: dict, caminho: str, persistir: bool = True
+) -> None:
     """Regrava uma vez destino de container iOS antigo como portátil.
 
     ``directory`` (e ``video_directory``, se um dia existir neste
@@ -219,7 +221,9 @@ def _autocorrigir_container_antigo(cfg, secao: str, valores: dict, caminho: str)
     realmente indisponível (iCloud/Arquivos) é preservado como está,
     sem regravar -- ele pode voltar a ficar disponível. Falha ao
     gravar nunca bloqueia comando: vale em memória e a autocorreção
-    tenta de novo na próxima leitura.
+    tenta de novo na próxima leitura. Com ``persistir=False``
+    (simulação/``--dry-run``) a conversão vale só em memória e o
+    arquivo fica idêntico.
     """
     for chave in ("directory", "video_directory"):
         if chave not in valores or not cfg.has_option(secao, chave):
@@ -229,13 +233,16 @@ def _autocorrigir_container_antigo(cfg, secao: str, valores: dict, caminho: str)
         if not portatil or portatil == bruto.strip():
             continue
         valores[chave] = portatil
+        if not persistir:
+            continue
         try:
             cfg_core.definir(caminho, secao, chave, portatil, extras=CHAVES_EXTRAS)
         except Exception:
             pass  # autocorreção é conveniência; não bloqueia a leitura
 
 
-def carregar(pasta: str | None = None) -> Settings:
+def carregar(pasta: str | None = None, *, persistir: bool = True) -> Settings:
+    """Lê o config.ini; ``persistir=False`` não grava nada (dry-run)."""
     caminho = caminho_config(pasta)
     valores: dict[str, object] = {}
     if os.path.isfile(caminho):
@@ -266,17 +273,19 @@ def carregar(pasta: str | None = None) -> Settings:
                     "playlist_folder": DEFAULT_PLAYLIST_FOLDER_FORMAT,
                 },
             )
-            _autocorrigir_container_antigo(cfg, secao, valores, caminho)
+            _autocorrigir_container_antigo(cfg, secao, valores, caminho, persistir)
         except cfg_core.ErroConfig as exc:
             raise ConfigError(str(exc)) from exc
     conhecidos = {k: v for k, v in valores.items() if k in _CAMPOS}
     settings = Settings(**conhecidos)  # type: ignore[arg-type]
     settings.validate()
-    _resolver_widevine(settings, pasta)
+    _resolver_widevine(settings, pasta, persistir)
     return settings
 
 
-def _resolver_widevine(settings: Settings, pasta: str | None) -> None:
+def _resolver_widevine(
+    settings: Settings, pasta: str | None, persistir: bool = True
+) -> None:
     """Descobre o ``.wvd`` em Documents e registra o caminho.
 
     Configurado e existente vence. Vazio ou sumido cai para a
@@ -284,7 +293,8 @@ def _resolver_widevine(settings: Settings, pasta: str | None) -> None:
     gravado no config.ini existente, para os downloads seguintes
     puxarem dele direto. Sem config.ini ainda, vale em memória e o
     registro acontece quando o arquivo nascer (assistente/config
-    set). Falha ao gravar nunca bloqueia comando nenhum.
+    set). Falha ao gravar nunca bloqueia comando nenhum. Com
+    ``persistir=False`` (dry-run) vale só em memória, sem gravar.
     """
     caminho, origem = paths.resolver_wvd(settings.widevine_cdm, pasta)
     settings.widevine_origem = origem
@@ -293,7 +303,7 @@ def _resolver_widevine(settings: Settings, pasta: str | None) -> None:
         return
     settings.widevine_cdm = caminho
     arquivo = caminho_config(pasta)
-    if os.path.isfile(arquivo):
+    if persistir and os.path.isfile(arquivo):
         try:
             cfg_core.definir(arquivo, SECAO, "widevine_cdm", caminho, extras=CHAVES_EXTRAS)
         except Exception:
