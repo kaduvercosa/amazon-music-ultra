@@ -85,6 +85,50 @@ def default_download_folder() -> str:
     return os.path.join(base, "Amazon Music Downloads")
 
 
+_MARCADOR_CONTAINER = "/Containers/Data/Application/"
+
+
+def caminho_portatil_container_antigo(caminho: str) -> str | None:
+    """``~/Documents/...`` se ``caminho`` é de um container iOS antigo.
+
+    O UUID do container do app muda a cada reinstalação: um
+    ``directory`` gravado como
+    ``/private/var/mobile/Containers/Data/Application/<UUID-antigo>/Documents/...``
+    não existe mais no aparelho, embora o mesmo sufixo
+    ``Documents/...`` exista no container atual. Nesse caso devolve a
+    forma portátil ``~/Documents/...`` (mesmo sufixo), para o config
+    ser regravado uma vez e o aviso de destino indisponível sumir.
+
+    Devolve ``None`` para todo o resto, sem tocar em nada: caminho do
+    container atual, destino externo (iCloud/Arquivos, que também tem
+    ``Documents`` no meio, mas não o marcador de container do app) --
+    mesmo que esteja realmente indisponível --, container antigo sem
+    o sufixo ``Documents/...`` e qualquer caminho fora do iOS.
+    """
+    if not eh_ios():
+        return None
+    bruto = (caminho or "").strip()
+    if not os.path.isabs(bruto):
+        return None
+    expandido = os.path.normpath(bruto)
+    if _MARCADOR_CONTAINER not in expandido:
+        return None
+    resto = expandido.split(_MARCADOR_CONTAINER, 1)[1]
+    partes = resto.split(os.sep)
+    # <UUID>/Documents[/...]: sem esse sufixo não é o mesmo destino.
+    if len(partes) < 2 or partes[1] != "Documents":
+        return None
+    casa = os.path.normpath(os.path.expanduser("~"))
+    if _MARCADOR_CONTAINER in casa:
+        uuid_atual = casa.split(_MARCADOR_CONTAINER, 1)[1].split(os.sep)[0]
+        if partes[0] == uuid_atual:
+            return None  # container atual: caminho válido, não mexer
+    sufixo = partes[2:]
+    if sufixo:
+        return "~/Documents/" + "/".join(sufixo)
+    return "~/Documents"
+
+
 def normalizar_caminho_ios(caminho: str) -> str:
     """``~/...``, relativo e absoluto no container sem ``/Documents``
     resolvem para dentro de ``~/Documents``; pasta externa
@@ -105,7 +149,7 @@ def normalizar_caminho_ios(caminho: str) -> str:
     if eh_ios():
         casa = os.path.normpath(os.path.expanduser("~"))
         documentos = os.path.join(casa, "Documents")
-        marcador = "/Containers/Data/Application/"
+        marcador = _MARCADOR_CONTAINER
         if marcador in expandido and not (
             expandido == documentos or expandido.startswith(documentos + os.sep)
         ):

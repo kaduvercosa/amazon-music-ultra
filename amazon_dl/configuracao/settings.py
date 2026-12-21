@@ -9,6 +9,9 @@ A normalização de pasta no iOS/a-Shell é a mesma correção dos irmãos
 (2026-12-15): ``~/...``, relativo e absoluto dentro do container sem
 ``/Documents`` resolvem para dentro de ``~/Documents``; pasta externa
 (iCloud/Arquivos) fica intacta; vazio/raiz é recusado nomeando a chave.
+Destino gravado de container antigo com o mesmo sufixo
+``Documents/...`` é regravado uma vez como ``~/Documents/...`` na
+leitura; externo realmente indisponível é preservado sem regravar.
 """
 
 from __future__ import annotations
@@ -205,7 +208,41 @@ def caminho_config(pasta: str | None = None) -> str:
     return paths.caminho_config(pasta)
 
 
-def carregar(pasta: str | None = None) -> Settings:
+def _autocorrigir_container_antigo(
+    cfg, secao: str, valores: dict, caminho: str, persistir: bool = True
+) -> None:
+    """Regrava uma vez destino de container iOS antigo como portátil.
+
+    ``directory`` (e ``video_directory``, se um dia existir neste
+    programa) gravado com o UUID de um container antigo e o mesmo
+    sufixo ``Documents/...`` vira ``~/Documents/...`` no config.ini:
+    o destino é o mesmo no container atual e o aviso de destino
+    indisponível não volta nas próximas execuções. Destino externo
+    realmente indisponível (iCloud/Arquivos) é preservado como está,
+    sem regravar -- ele pode voltar a ficar disponível. Falha ao
+    gravar nunca bloqueia comando: vale em memória e a autocorreção
+    tenta de novo na próxima leitura. Com ``persistir=False``
+    (simulação/``--dry-run``) a conversão vale só em memória e o
+    arquivo fica idêntico.
+    """
+    for chave in ("directory", "video_directory"):
+        if chave not in valores or not cfg.has_option(secao, chave):
+            continue
+        bruto = cfg.get(secao, chave)
+        portatil = paths.caminho_portatil_container_antigo(bruto)
+        if not portatil or portatil == bruto.strip():
+            continue
+        valores[chave] = portatil
+        if not persistir:
+            continue
+        try:
+            cfg_core.definir(caminho, secao, chave, portatil, extras=CHAVES_EXTRAS)
+        except Exception:
+            pass  # autocorreção é conveniência; não bloqueia a leitura
+
+
+def carregar(pasta: str | None = None, *, persistir: bool = True) -> Settings:
+    """Lê o config.ini; ``persistir=False`` não grava nada (dry-run)."""
     caminho = caminho_config(pasta)
     valores: dict[str, object] = {}
     if os.path.isfile(caminho):
@@ -236,16 +273,19 @@ def carregar(pasta: str | None = None) -> Settings:
                     "playlist_folder": DEFAULT_PLAYLIST_FOLDER_FORMAT,
                 },
             )
+            _autocorrigir_container_antigo(cfg, secao, valores, caminho, persistir)
         except cfg_core.ErroConfig as exc:
             raise ConfigError(str(exc)) from exc
     conhecidos = {k: v for k, v in valores.items() if k in _CAMPOS}
     settings = Settings(**conhecidos)  # type: ignore[arg-type]
     settings.validate()
-    _resolver_widevine(settings, pasta)
+    _resolver_widevine(settings, pasta, persistir)
     return settings
 
 
-def _resolver_widevine(settings: Settings, pasta: str | None) -> None:
+def _resolver_widevine(
+    settings: Settings, pasta: str | None, persistir: bool = True
+) -> None:
     """Descobre o ``.wvd`` em Documents e registra o caminho.
 
     Configurado e existente vence. Vazio ou sumido cai para a
@@ -253,7 +293,8 @@ def _resolver_widevine(settings: Settings, pasta: str | None) -> None:
     gravado no config.ini existente, para os downloads seguintes
     puxarem dele direto. Sem config.ini ainda, vale em memória e o
     registro acontece quando o arquivo nascer (assistente/config
-    set). Falha ao gravar nunca bloqueia comando nenhum.
+    set). Falha ao gravar nunca bloqueia comando nenhum. Com
+    ``persistir=False`` (dry-run) vale só em memória, sem gravar.
     """
     caminho, origem = paths.resolver_wvd(settings.widevine_cdm, pasta)
     settings.widevine_origem = origem
@@ -262,7 +303,7 @@ def _resolver_widevine(settings: Settings, pasta: str | None) -> None:
         return
     settings.widevine_cdm = caminho
     arquivo = caminho_config(pasta)
-    if os.path.isfile(arquivo):
+    if persistir and os.path.isfile(arquivo):
         try:
             cfg_core.definir(arquivo, SECAO, "widevine_cdm", caminho, extras=CHAVES_EXTRAS)
         except Exception:

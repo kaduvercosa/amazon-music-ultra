@@ -117,4 +117,13 @@ changelog automático, dependabot sem auto-merge). Gravação de workflow
   descoberta em Documents/subpastas com registro automático em
   `widevine_cdm`, doctor com config/credenciais/origem do CDM sem
   segredo. Pendente: confirmação no aparelho real.
+- 2026-12-20: autocorreção de container iOS antigo igual aos irmãos:
+  `directory` com UUID de container antigo e mesmo sufixo
+  `Documents/...` regrava uma vez como `~/Documents/...` no config
+  (`paths.caminho_portatil_container_antigo` +
+  `settings._autocorrigir_container_antigo`, na leitura) e o aviso de
+  destino indisponível some; externo (iCloud/Arquivos) realmente
+  indisponível preservado sem regravar; sem `video_directory` neste
+  programa. Testes em `tests/unit/test_container_antigo_ios.py`.
+  Pendente: confirmação no aparelho real.
 - 2026-12-20: download igual ao amzdl (metadados/manifesto assinados, PSSH, chave Widevine com .wvd do usuário, CENC/remux puros, tags/capa/.lrc, pool/visual/qualidade real, docs/WIDEVINE.md); search/lucky/sync-playlist/export/import/retry/letra pela conta reais. Pendente: validação na conta real com o .wvd do dono.

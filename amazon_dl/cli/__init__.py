@@ -314,7 +314,12 @@ def _pasta_perfil(args: argparse.Namespace) -> str | None:
 
 
 def _settings(args: argparse.Namespace) -> settings_mod.Settings:
-    return settings_mod.carregar(_pasta_perfil(args))
+    # Simulação (--dry-run) não grava nada, nem a autocorreção de
+    # container antigo nem o registro do .wvd descoberto: a conversão
+    # vale só em memória e o config.ini fica idêntico.
+    return settings_mod.carregar(
+        _pasta_perfil(args), persistir=not getattr(args, "dry_run", False)
+    )
 
 
 def _cliente(args: argparse.Namespace, settings: settings_mod.Settings) -> ClienteAmazon:
