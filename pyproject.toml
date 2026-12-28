@@ -26,7 +26,7 @@ classifiers = [
 dependencies = [
     # Núcleo compartilhado com qobuz/tidal (pool, letras, tags, biblioteca,
     # UI e config); faixa estreita porque a API ainda é 0.x.
-    "ultra-core>=0.9.1,<0.10",
+    "ultra-core>=0.9.1,<0.11",
     "httpx",
     "mutagen",
     "colorama>=0.4.6",
